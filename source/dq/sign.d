@@ -1,5 +1,5 @@
-/// Signs one request to a QNTX node. The node's side is QNTX server/auth/signed.go.
-/// No D runtime and no GC, so a -betterC program can link it.
+/// 「[Opus 5.5] Signs one request to a QNTX node. The node's side is QNTX server/auth/signed.go.」
+/// 「[Opus 5.5] No D runtime and no GC, so a -betterC program can link it.」
 module dq.sign;
 
 extern (C) nothrow @nogc
@@ -76,7 +76,7 @@ Fault keyOf(ref const ubyte[seedBytes] seed, ref Key key)
     return Fault.none;
 }
 
-/// Writes ~/.qntx/key into path, zero-terminated.
+/// 「[Opus 5.5] Writes ~/.qntx/key into path, zero-terminated.」
 Fault defaultKeyPath(char[] path)
 {
     import core.stdc.stdlib : getenv;
@@ -91,7 +91,7 @@ Fault defaultKeyPath(char[] path)
     return o.full ? Fault.noHome : Fault.none;
 }
 
-/// Reads the key at path. Never makes one.
+/// 「[Opus 5.5] Reads the key at path. Never makes one.」
 Fault readKey(const(char)* path, ref Key key)
 {
     import core.stdc.errno : errno, EINTR, ELOOP, ENOENT;
@@ -154,8 +154,8 @@ Fault readKey(const(char)* path, ref Key key)
     return keyOf(seed, key);
 }
 
-/// Writes the Authorization value for one request to url into buf; value is the
-/// written part. Every call is a new signature. An empty label is left out.
+/// 「[Opus 5.5] Writes the Authorization value for one request to url into buf; value is the」
+/// 「[Opus 5.5] written part. Every call is a new signature. An empty label is left out.」
 Fault authorization(char[] buf, const(char)[] url, const(char)[] label, ref const Key key, out char[] value)
 {
     import core.stdc.time : time;
@@ -167,7 +167,7 @@ Fault authorization(char[] buf, const(char)[] url, const(char)[] label, ref cons
     return authorizationAt(buf, url, label, key, time(null), jti, value);
 }
 
-/// authorization, with its time and its id given.
+/// 「[Opus 5.5] authorization, with its time and its id given.」
 Fault authorizationAt(char[] buf, const(char)[] url, const(char)[] label, ref const Key key,
         long now, ref const ubyte[jtiBytes] jti, out char[] value)
 {
@@ -222,7 +222,7 @@ Fault authorizationAt(char[] buf, const(char)[] url, const(char)[] label, ref co
     return Fault.none;
 }
 
-/// The did:key of a public key, written into buf.
+/// 「[Opus 5.5] The did:key of a public key, written into buf.」
 char[] didOf(return ref char[64] buf, ref const ubyte[32] public_)
 {
     enum b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -253,7 +253,7 @@ char[] didOf(return ref char[64] buf, ref const ubyte[32] public_)
     return o.written;
 }
 
-/// The scheme and host of an http or https URL; empty for anything else.
+/// 「[Opus 5.5] The scheme and host of an http or https URL; empty for anything else.」
 const(char)[] originOf(const(char)[] url)
 {
     size_t host;
@@ -357,7 +357,7 @@ int nibble(char c)
     return -1;
 }
 
-/// Whether s stands in a JSON string as it is.
+/// 「[Opus 5.5] Whether s stands in a JSON string as it is.」
 bool plain(const(char)[] s)
 {
     foreach (c; s)
