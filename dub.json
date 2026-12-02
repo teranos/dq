@@ -1,0 +1,34 @@
+{
+    "name": "dq",
+    "description": "client written for QNTX in D-lang",
+    "license": "MIT",
+    "libs": ["sodium"],
+    "configurations": [
+        {
+            "name": "library",
+            "targetType": "staticLibrary",
+            "sourcePaths": ["source"],
+            "importPaths": ["source"],
+            "excludedSourceFiles": ["source/dq/*_test.d"]
+        },
+        {
+            "name": "cli",
+            "targetType": "executable",
+            "targetPath": "bin",
+            "sourcePaths": ["source", "cli"],
+            "importPaths": ["source"],
+            "excludedSourceFiles": ["source/dq/*_test.d"],
+            "mainSourceFile": "cli/main.d",
+            "dflags": ["-betterC"]
+        },
+        {
+            "name": "unittest",
+            "targetType": "executable",
+            "targetName": "dq-test",
+            "targetPath": "bin",
+            "sourcePaths": ["source"],
+            "importPaths": ["source"],
+            "dflags": ["-main"]
+        }
+    ]
+}
