@@ -1,0 +1,4 @@
+.dub/
+bin/
+*.a
+dub.selections.json
