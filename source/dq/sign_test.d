@@ -14,7 +14,7 @@ private ubyte[32] bytes32(string hex)
     return o;
 }
 
-// The vectors of QNTX ats/signing/testdata/didkey.json.
+// 「[Opus 5.5] The vectors of QNTX ats/signing/testdata/didkey.json.」
 unittest
 {
     static immutable string[2][] vectors = [
@@ -31,8 +31,8 @@ unittest
     }
 }
 
-// The seed of signatures.json is the key of the last did above, and its
-// signature verifies.
+// 「[Opus 5.5] The seed of signatures.json is the key of the last did above, and its」
+// 「[Opus 5.5] signature verifies.」
 unittest
 {
     import std.base64 : Base64URLNoPadding;
@@ -67,7 +67,7 @@ unittest
     assert(crypto_sign_verify_detached(sig.ptr, cast(const(ubyte)*) over.ptr, over.length, key.public_.ptr) == 0);
 }
 
-// Every signature is its own.
+// 「[Opus 5.5] Every signature is its own.」
 unittest
 {
     const seed = bytes32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
@@ -80,7 +80,7 @@ unittest
     assert(first != second);
 }
 
-// What cannot be signed is named.
+// 「[Opus 5.5] What cannot be signed is named.」
 unittest
 {
     const seed = bytes32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
@@ -94,7 +94,7 @@ unittest
     assert(authorization(buf[0 .. 40], "http://n", "", key, value) == Fault.bufferFull);
 }
 
-// A key file is read only when it is its owner's alone and holds a seed.
+// 「[Opus 5.5] A key file is read only when it is its owner's alone and holds a seed.」
 unittest
 {
     import std.conv : octal, to;
