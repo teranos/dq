@@ -16,7 +16,7 @@
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
           default = pkgs.mkShell {
-            packages = [ pkgs.ldc pkgs.dub pkgs.pkg-config pkgs.libsodium ];
+            packages = [ pkgs.ldc pkgs.dub pkgs.pkg-config pkgs.libsodium pkgs.curl pkgs.python3 ];
           };
         });
     };
