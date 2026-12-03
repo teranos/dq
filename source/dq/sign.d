@@ -2,6 +2,8 @@
 /// 「[Opus 5.5] No D runtime and no GC, so a -betterC program can link it.」
 module dq.sign;
 
+import sacred_error : Code, Origin, SacredError, Severity, What;
+
 extern (C) nothrow @nogc
 {
     int sodium_init();
@@ -19,42 +21,81 @@ enum seedBytes = 32;
 enum jtiBytes = 16;
 enum lifeSeconds = 60;
 
-enum Fault
+/// 「[Opus 5.5] dq, as the layer that makes and passes Errors.」
+__gshared Origin here = Origin("dq", &clock);
+
+/// 「[Opus 5.5] What a program reads of dq's Errors.」
+enum sodiumFailed = Code("dq", "sodium-failed");
+enum noHome = Code("dq", "no-home");
+enum keyMissing = Code("dq", "key-missing");
+enum keyUnreadable = Code("dq", "key-unreadable");
+enum keyNotAFile = Code("dq", "key-not-a-file");
+enum keyNotOwned = Code("dq", "key-not-owned");
+enum keyOpenToOthers = Code("dq", "key-open-to-others");
+enum keyNotASeed = Code("dq", "key-not-a-seed");
+enum keyNotMade = Code("dq", "key-not-made");
+enum badUrl = Code("dq", "bad-url");
+enum badLabel = Code("dq", "bad-label");
+enum tooLong = Code("dq", "too-long");
+enum noAnswer = Code("dq", "no-answer");
+
+/// 「[Opus 5.5] Whether e carries this code.」
+bool isCode(ref const SacredError e, Code code)
 {
-    none,
-    sodium,
-    noHome,
-    keyMissing,
-    keyUnreadable,
-    keyNotAFile,
-    keyNotOwned,
-    keyOpenToOthers,
-    keyNotASeed,
-    badUrl,
-    badLabel,
-    bufferFull,
-    keyNotMade,
+    const has = e.code;
+    return has.domain == code.domain && has.reason == code.reason;
 }
 
-string says(Fault f)
+/// 「[Opus 5.5] Puts dq's own Error in why and answers false. Every function here answers」
+/// 「[Opus 5.5] whether it was done, beside the Error: one that could not be made, for want」
+/// 「[Opus 5.5] of memory, is never taken for nothing having gone wrong.」
+package bool not(ref SacredError why, Code code, const(char)[] surface, const(char)[] title,
+        const(char)[] said, string file = __FILE__, size_t line = __LINE__)
 {
-    final switch (f)
-    {
-    case Fault.none: return "no fault";
-    case Fault.sodium: return "libsodium failed";
-    case Fault.noHome: return "HOME is not set, or too long";
-    case Fault.keyMissing: return "no key is kept there";
-    case Fault.keyUnreadable: return "the key file could not be read";
-    case Fault.keyNotAFile: return "the key file is a link or not a regular file";
-    case Fault.keyNotOwned: return "the key file belongs to another user";
-    case Fault.keyOpenToOthers: return "the key file is open to other users; chmod 600 it";
-    case Fault.keyNotASeed: return "the key file is not a 32-byte seed in hex";
-    case Fault.badUrl: return "the URL is not http://host or https://host";
-    case Fault.badLabel: return "the label holds a quote, backslash or control character";
-    case Fault.bufferFull: return "the buffer is too small for the signature";
-    case Fault.keyNotMade: return "no key is kept there, and none could be made";
-    }
+    What what;
+    what.severity = Severity.error;
+    what.context.surface = surface.length ? surface : "dq";
+    what.title = title;
+    what.why = said;
+    what.code = code;
+    why.release();
+    why = here.make(what, file, line);
+    return false;
 }
+
+/// 「[Opus 5.5] The same, where the system said why: the call, and its errno.」
+package bool notBy(ref SacredError why, Code code, const(char)[] surface, const(char)[] title,
+        const(char)* call, int number, string file = __FILE__, size_t line = __LINE__)
+{
+    import core.stdc.stdio : snprintf;
+    import core.stdc.string : strerror;
+
+    char[256] buf = void;
+    auto n = snprintf(buf.ptr, buf.length, "%s: %s (errno %d)", call, strerror(number), number);
+    if (n < 0)
+        n = 0;
+    if (n >= buf.length)
+        n = cast(int) buf.length - 1;
+    return not(why, code, surface, title, buf[0 .. n], file, line);
+}
+
+/// 「[Opus 5.5] The time an Error is made: UTC, to the second.」
+private size_t clock(char[] into)
+{
+    import core.stdc.time : strftime, time, time_t, tm;
+    import core.sys.posix.time : gmtime_r;
+
+    time_t now = time(null);
+    tm t;
+    if (into.length == 0 || gmtime_r(&now, &t) is null)
+        return 0;
+    return strftime(into.ptr, into.length, "%Y-%m-%dT%H:%M:%SZ", &t);
+}
+
+private enum notRead = "the key was not read";
+private enum notMade = "no key is kept, and none was made";
+private enum notSigned = "the request was not signed";
+private enum notPlaced = "where the key is kept is not known";
 
 struct Key
 {
@@ -70,53 +111,61 @@ struct Key
     }
 }
 
-Fault keyOf(ref const ubyte[seedBytes] seed, ref Key key)
+bool keyOf(ref const ubyte[seedBytes] seed, ref Key key, ref SacredError why)
 {
     if (sodium_init() < 0)
-        return Fault.sodium;
+        return not(why, sodiumFailed, "libsodium", notRead, "sodium_init failed");
     if (crypto_sign_seed_keypair(key.public_.ptr, key.secret.ptr, seed.ptr) != 0)
-        return Fault.sodium;
-    return Fault.none;
+        return not(why, sodiumFailed, "libsodium", notRead, "crypto_sign_seed_keypair failed");
+    return true;
 }
 
 /// 「[Opus 5.5] Writes ~/.qntx/key into path, zero-terminated.」
-Fault defaultKeyPath(char[] path)
+bool defaultKeyPath(char[] path, ref SacredError why)
 {
     import core.stdc.stdlib : getenv;
     import core.stdc.string : strlen;
 
     const home = getenv("HOME");
     if (home is null || *home == 0)
-        return Fault.noHome;
+        return not(why, noHome, "HOME", notPlaced, "HOME is not set");
     auto o = Out(path);
     o.put(home[0 .. strlen(home)]);
     o.put("/.qntx/key\0");
-    return o.full ? Fault.noHome : Fault.none;
+    if (o.full)
+        return not(why, tooLong, "HOME", notPlaced, "HOME is too long");
+    return true;
 }
 
 /// 「[Opus 5.5] Reads the key at path. Never makes one.」
-Fault readKey(const(char)* path, ref Key key)
+bool readKey(const(char)* path, ref Key key, ref SacredError why)
 {
     import core.stdc.errno : errno, EINTR, ELOOP, ENOENT;
+    import core.stdc.string : strlen;
     import core.sys.posix.fcntl : open, O_NOFOLLOW, O_NONBLOCK, O_RDONLY;
     import core.sys.posix.sys.stat : fstat, stat_t, S_IFMT, S_IFREG;
     import core.sys.posix.unistd : close, geteuid, read;
 
+    const place = path[0 .. strlen(path)];
     const fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
-        return errno == ENOENT ? Fault.keyMissing : errno == ELOOP ? Fault.keyNotAFile : Fault.keyUnreadable;
+    {
+        const said = errno;
+        return notBy(why, said == ENOENT ? keyMissing : said == ELOOP ? keyNotAFile : keyUnreadable,
+                place, notRead, "open", said);
+    }
     scope (exit)
         close(fd);
 
     stat_t st;
     if (fstat(fd, &st) != 0)
-        return Fault.keyUnreadable;
+        return notBy(why, keyUnreadable, place, notRead, "fstat", errno);
     if ((st.st_mode & S_IFMT) != S_IFREG)
-        return Fault.keyNotAFile;
+        return not(why, keyNotAFile, place, notRead, "it is not a regular file");
     if (st.st_uid != geteuid())
-        return Fault.keyNotOwned;
+        return not(why, keyNotOwned, place, notRead, "it belongs to another user");
     if ((st.st_mode & 0x3f) != 0)
-        return Fault.keyOpenToOthers;
+        return not(why, keyOpenToOthers, place, notRead, "it is open to other users; chmod 600 it");
 
     char[128] text = void;
     ubyte[seedBytes] seed = void;
@@ -132,77 +181,78 @@ Fault readKey(const(char)* path, ref Key key)
         if (got < 0 && errno == EINTR)
             continue;
         if (got < 0)
-            return Fault.keyUnreadable;
+            return notBy(why, keyUnreadable, place, notRead, "read", errno);
         if (got == 0)
             break;
         n += got;
     }
-    if (n == text.length)
-        return Fault.keyNotASeed;
 
     size_t start;
     while (start < n && isSpace(text[start]))
         start++;
-    while (n > start && isSpace(text[n - 1]))
-        n--;
-    if (n - start != 2 * seedBytes)
-        return Fault.keyNotASeed;
+    size_t end = n;
+    while (end > start && isSpace(text[end - 1]))
+        end--;
+    enum noSeed = "it is not a 32-byte seed in hex";
+    if (n == text.length || end - start != 2 * seedBytes)
+        return not(why, keyNotASeed, place, notRead, noSeed);
     foreach (i; 0 .. seedBytes)
     {
         const hi = nibble(text[start + 2 * i]), lo = nibble(text[start + 2 * i + 1]);
         if (hi < 0 || lo < 0)
-            return Fault.keyNotASeed;
+            return not(why, keyNotASeed, place, notRead, noSeed);
         seed[i] = cast(ubyte)(hi << 4 | lo);
     }
-    return keyOf(seed, key);
+    return keyOf(seed, key, why);
 }
 
 /// 「[Opus 5.5] Reads the key at path, made there first when there is none. A key already」
 /// 「[Opus 5.5] there is never written over, and one that cannot be read is never replaced.」
-Fault keepKey(const(char)* path, ref Key key)
+bool keepKey(const(char)* path, ref Key key, ref SacredError why)
 {
-    auto fault = readKey(path, key);
-    if (fault != Fault.keyMissing)
-        return fault;
-    fault = makeKey(path);
-    return fault == Fault.none ? readKey(path, key) : fault;
+    if (readKey(path, key, why))
+        return true;
+    if (!isCode(why, keyMissing))
+        return false;
+    why.release();
+    return makeKey(path, why) && readKey(path, key, why);
 }
 
 /// 「[Opus 5.5] Keeps a new random seed at path, in directories made owner-only where they」
 /// 「[Opus 5.5] are missing. It is written whole under another name and linked into place, so」
 /// 「[Opus 5.5] no reader sees half of it. Where another process was first, its key stands.」
-private Fault makeKey(const(char)* path)
+private bool makeKey(const(char)* path, ref SacredError why)
 {
     import core.stdc.errno : errno, EEXIST, EINTR;
     import core.stdc.string : strlen;
     import core.sys.posix.fcntl : open, O_CREAT, O_EXCL, O_NOFOLLOW, O_WRONLY;
     import core.sys.posix.unistd : close, fsync, link, unlink, write;
 
+    const place = path[0 .. strlen(path)];
     if (sodium_init() < 0)
-        return Fault.sodium;
-    const all = path[0 .. strlen(path)];
+        return not(why, sodiumFailed, place, notMade, "sodium_init failed");
 
     char[4096] spare = void;
     auto name = Out(spare[]);
-    name.put(all);
+    name.put(place);
     name.put(".");
     ubyte[8] own = void;
     randombytes_buf(own.ptr, own.length);
     name.putHex(own[]);
     name.put("\0");
     if (name.full)
-        return Fault.keyNotMade;
+        return not(why, tooLong, place, notMade, "its path is too long");
 
-    foreach (i; 1 .. all.length)
+    foreach (i; 1 .. place.length)
     {
         if (spare[i] != '/')
             continue;
         spare[i] = 0;
         const made = mkdirat(workingDirectory, spare.ptr, 0x1c0); // 0700
-        const failed = made != 0 && errno != EEXIST;
+        const said = errno;
         spare[i] = '/';
-        if (failed)
-            return Fault.keyNotMade;
+        if (made != 0 && said != EEXIST)
+            return notBy(why, keyNotMade, place[0 .. i], notMade, "mkdir", said);
     }
 
     ubyte[seedBytes] seed = void;
@@ -219,50 +269,60 @@ private Fault makeKey(const(char)* path)
 
     const fd = open(spare.ptr, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0x180); // 0600
     if (fd < 0)
-        return Fault.keyNotMade;
+        return notBy(why, keyNotMade, place, notMade, "open", errno);
     scope (exit)
         unlink(spare.ptr);
+    const(char)* broke;
+    int said;
+    void breaks(const(char)* call)
+    {
+        if (broke !is null)
+            return;
+        broke = call;
+        said = errno;
+    }
+
     size_t n;
-    bool wrote = true;
-    while (wrote && n < text.length)
+    while (broke is null && n < text.length)
     {
         const put = write(fd, text.ptr + n, text.length - n);
-        if (put < 0 && errno == EINTR)
-            continue;
-        if (put <= 0)
-            wrote = false;
-        else
+        if (put > 0)
             n += put;
+        else if (put == 0 || errno != EINTR)
+            breaks("write");
     }
-    if (wrote && fsync(fd) != 0)
-        wrote = false;
-    if (close(fd) != 0 || !wrote)
-        return Fault.keyNotMade;
-    return link(spare.ptr, path) == 0 || errno == EEXIST ? Fault.none : Fault.keyNotMade;
+    if (broke is null && fsync(fd) != 0)
+        breaks("fsync");
+    if (close(fd) != 0)
+        breaks("close");
+    if (broke is null && link(spare.ptr, path) != 0 && errno != EEXIST)
+        breaks("link");
+    return broke is null ? true : notBy(why, keyNotMade, place, notMade, broke, said);
 }
 
 /// 「[Opus 5.5] Writes the Authorization value for one request to url into buf; value is the」
 /// 「[Opus 5.5] written part. Every call is a new signature. An empty label is left out.」
-Fault authorization(char[] buf, const(char)[] url, const(char)[] label, ref const Key key, out char[] value)
+bool authorization(char[] buf, const(char)[] url, const(char)[] label, ref const Key key, out char[] value,
+        ref SacredError why)
 {
     import core.stdc.time : time;
 
     if (sodium_init() < 0)
-        return Fault.sodium;
+        return not(why, sodiumFailed, url, notSigned, "sodium_init failed");
     ubyte[jtiBytes] jti = void;
     randombytes_buf(jti.ptr, jti.length);
-    return authorizationAt(buf, url, label, key, time(null), jti, value);
+    return authorizationAt(buf, url, label, key, time(null), jti, value, why);
 }
 
 /// 「[Opus 5.5] authorization, with its time and its id given.」
-Fault authorizationAt(char[] buf, const(char)[] url, const(char)[] label, ref const Key key,
-        long now, ref const ubyte[jtiBytes] jti, out char[] value)
+bool authorizationAt(char[] buf, const(char)[] url, const(char)[] label, ref const Key key,
+        long now, ref const ubyte[jtiBytes] jti, out char[] value, ref SacredError why)
 {
     const origin = originOf(url);
     if (origin.length == 0 || !plain(origin))
-        return Fault.badUrl;
+        return not(why, badUrl, url, notSigned, "it is not http://host or https://host");
     if (!plain(label))
-        return Fault.badLabel;
+        return not(why, badLabel, url, notSigned, "the label holds a quote, a backslash or a control character");
 
     char[64] didBuf = void;
     const did = didOf(didBuf, key.public_);
@@ -286,27 +346,28 @@ Fault authorizationAt(char[] buf, const(char)[] url, const(char)[] label, ref co
     }
     claims.put(`"}`);
     if (claims.full)
-        return Fault.bufferFull;
+        return not(why, tooLong, url, notSigned, "its claims are too long");
 
     enum scheme = "Signed ";
+    enum noRoom = "the signature is longer than the buffer it goes in";
     auto o = Out(buf);
     o.put(scheme);
     o.putBase64Url(cast(const(ubyte)[]) `{"alg":"EdDSA","typ":"JWT"}`);
     o.put(".");
     o.putBase64Url(cast(const(ubyte)[]) claims.written);
     if (o.full)
-        return Fault.bufferFull;
+        return not(why, tooLong, url, notSigned, noRoom);
 
     ubyte[64] sig = void;
     const over = o.written[scheme.length .. $];
     if (crypto_sign_detached(sig.ptr, null, cast(const(ubyte)*) over.ptr, over.length, key.secret.ptr) != 0)
-        return Fault.sodium;
+        return not(why, sodiumFailed, url, notSigned, "crypto_sign_detached failed");
     o.put(".");
     o.putBase64Url(sig[]);
     if (o.full)
-        return Fault.bufferFull;
+        return not(why, tooLong, url, notSigned, noRoom);
     value = o.written;
-    return Fault.none;
+    return true;
 }
 
 /// 「[Opus 5.5] The did:key of a public key, written into buf.」

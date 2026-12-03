@@ -52,5 +52,11 @@
                 "-main"
             ]
         }
-    ]
+    ],
+    "dependencies": {
+        "sacred-error": {
+            "repository": "git+https://github.com/teranos/sacred-error.git",
+            "version": "54f3f4be6f3da8b09246cceecc966fc99cae1031"
+        }
+    }
 }

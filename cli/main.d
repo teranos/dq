@@ -4,39 +4,115 @@ import std.json : JSONException, JSONType, JSONValue, parseJSON;
 import std.stdio : stderr, stdout, write, writeln;
 import dq.mcp;
 import dq.sign;
+import sacred_error : Code, SacredError, Severity, What, pass;
 
 enum usage = `usage: dq sign URL
        dq list [NAME]               what the node can do; NAME: those starting with it
        dq call NAME [KEY=TEXT] [KEY:=JSON] ...
 list and call take --node URL (or DQ_NODE), and --audience ORIGIN (or DQ_AUDIENCE)
-where the node calls itself something other than its URL`;
+where the node calls itself something other than its URL
+--json before anything else writes an Error as JSON`;
 
-/// 「[Opus 5.5] What stops dq, said on stderr. 2 is how it was asked, 1 is the rest.」
-class Stop : Exception
+/// 「[Opus 5.5] How dq was asked is wrong: the usage, and 2.」
+class Usage : Exception
 {
-    int code;
-    this(string says, int code = 1)
+    this()
     {
-        super(says);
+        super(usage);
+    }
+}
+
+/// 「[Opus 5.5] It was not done, and the Error that says so. 2 is how it was asked, 1 is the rest.」
+class NotDone : Exception
+{
+    SacredError error;
+    int code;
+    this(SacredError error, int code = 1)
+    {
+        super("not done");
+        this.error = error;
         this.code = code;
     }
 }
 
 int main(string[] args)
 {
+    auto asked = args[1 .. $];
+    const json = asked.length && asked[0] == "--json";
+    if (json)
+        asked = asked[1 .. $];
     try
-        run(args[1 .. $]);
-    catch (Stop s)
+        run(asked);
+    catch (Usage u)
     {
-        stderr.writeln(s.code == 2 ? s.msg : "dq: " ~ s.msg);
-        return s.code;
+        stderr.writeln(u.msg);
+        return 2;
+    }
+    catch (NotDone n)
+    {
+        show(n.error, json);
+        return n.code;
     }
     catch (Exception e)
     {
-        stderr.writeln("dq: ", e.msg);
+        auto error = own("dq", "dq broke", e.msg);
+        show(error, json);
         return 1;
     }
     return 0;
+}
+
+/// 「[Opus 5.5] The Error as a person reads it, or whole as JSON.」
+void show(ref SacredError e, bool json)
+{
+    if (!e.made)
+    {
+        stderr.writeln("dq: it was not done, and there was no memory to say why");
+        return;
+    }
+    if (json)
+    {
+        stderr.writeln(e.json());
+        return;
+    }
+    stderr.writeln("dq: ", e.context.surface, ": ", e.title);
+    foreach (line; [e.why, e.raw])
+        if (line.length)
+            stderr.writeln("  ", line);
+    foreach (line; e.trace)
+        stderr.writeln("  ", line);
+}
+
+/// 「[Opus 5.5] dq's own Error.」
+SacredError own(const(char)[] where, const(char)[] title, const(char)[] why, const(char)[] raw = null,
+        Code code = Code.init, string file = __FILE__, size_t line = __LINE__)
+{
+    What what;
+    what.severity = Severity.error;
+    what.context.surface = where;
+    what.title = title;
+    what.why = why;
+    what.raw = raw;
+    what.code = code;
+    return here.make(what, file, line);
+}
+
+/// 「[Opus 5.5] What the node said when it did not do it: its Error as it made it, with dq's」
+/// 「[Opus 5.5] one line, or dq's finding with the node's words whole.」
+SacredError fromNode(string node, string doing, string said, string whole)
+{
+    bool isError;
+    try
+        isError = ("severity" in parseJSON(said)) !is null;
+    catch (Exception)
+    {
+    }
+    if (!isError)
+        return own(node, doing ~ " was not done", said, whole == said ? null : whole);
+    auto received = here.receive(node, said);
+    scope (exit)
+        received.release();
+    return pass(received, "dq asked " ~ node ~ " for " ~ doing);
 }
 
 struct Where
@@ -55,7 +131,7 @@ void run(string[] args)
         if (args[i] == "--node" || args[i] == "--audience")
         {
             if (i + 1 == args.length)
-                throw new Stop(usage, 2);
+                throw new Usage;
             (args[i] == "--node" ? where.node : where.audience) = args[i + 1];
             i++;
         }
@@ -69,18 +145,15 @@ void run(string[] args)
     else if (words.length >= 2 && words[0] == "call")
         call(where, words[1], words[2 .. $]);
     else
-        throw new Stop(usage, 2);
+        throw new Usage;
 }
 
 void held(ref Key key)
 {
-    import std.string : fromStringz;
-
     char[4096] path;
-    if (const f = defaultKeyPath(path[]))
-        throw new Stop("~/.qntx/key: " ~ says(f));
-    if (const f = readKey(path.ptr, key))
-        throw new Stop(path.ptr.fromStringz.idup ~ ": " ~ says(f));
+    SacredError why;
+    if (!defaultKeyPath(path[], why) || !readKey(path.ptr, key, why))
+        throw new NotDone(why);
 }
 
 void sign(string url)
@@ -89,40 +162,47 @@ void sign(string url)
     held(key);
     char[2048] buf;
     char[] value;
-    if (const f = authorization(buf[], url, "dq", key, value))
-        throw new Stop(url ~ ": " ~ says(f));
+    SacredError why;
+    if (!authorization(buf[], url, "dq", key, value, why))
+        throw new NotDone(why);
     writeln(value);
 }
 
 /// 「[Opus 5.5] The result of one method asked of the node.」
-JSONValue result(Where where, string method, JSONValue params)
+JSONValue result(Where where, string method, JSONValue params, string doing)
 {
-    import std.conv : to;
-    import std.string : fromStringz, strip;
-
     if (!where.node.length)
-        throw new Stop("which node is not said: --node URL, or DQ_NODE", 2);
+        throw new NotDone(own("dq", "no node was asked", "which node is not said: --node URL, or DQ_NODE"), 2);
     Key key;
     held(key);
     JSONValue request = ["jsonrpc": JSONValue("2.0"), "id": JSONValue(1), "method": JSONValue(method), "params": params];
     const text = request.toString;
     Answer a;
-    ask(where.node, where.audience, "dq", key, text, a);
-    if (a.signing != Fault.none)
-        throw new Stop(where.node ~ ": " ~ says(a.signing));
-    if (a.transport !is null)
-        throw new Stop(where.node ~ ": " ~ a.transport.fromStringz.idup);
-    if (a.status != 200)
-        throw new Stop(where.node ~ " answered " ~ a.status.to!string ~ ": " ~ a.body_.strip.idup);
-    const said = message(a.body_);
-    if (said is null)
-        throw new Stop(where.node ~ " answered without a message");
-    auto json = parseJSON(said);
-    if (auto e = "error" in json)
-        throw new Stop(where.node ~ " refused: " ~ ((*e)["message"].str));
-    if (auto r = "result" in json)
-        return *r;
-    throw new Stop(where.node ~ " answered neither a result nor an error");
+    SacredError why;
+    if (!ask(where.node, where.audience, "dq", key, text, a, why))
+        throw new NotDone(why);
+    const whole = a.body_.idup;
+    const said = message(a.body_).idup;
+    JSONValue json;
+    try
+        json = parseJSON(said);
+    catch (JSONException e)
+        throw new NotDone(own(where.node, "its answer was not read", e.msg, whole));
+    if (json.type == JSONType.object)
+    {
+        if (auto e = "error" in json)
+        {
+            if (auto data = "data" in *e)
+                if (data.type == JSONType.object && "severity" in *data)
+                    throw new NotDone(fromNode(where.node, doing, data.toString, said));
+            auto m = "message" in *e;
+            throw new NotDone(own(where.node, doing ~ " was not done",
+                    m && m.type == JSONType.string ? m.str : "", e.toString));
+        }
+        if (auto r = "result" in json)
+            return *r;
+    }
+    throw new NotDone(own(where.node, "its answer was not read", "it holds neither a result nor an error", whole));
 }
 
 void list(Where where, string start)
@@ -137,7 +217,7 @@ void list(Where where, string start)
         JSONValue params = parseJSON("{}");
         if (cursor.length)
             params["cursor"] = cursor;
-        auto page = result(where, "tools/list", params);
+        auto page = result(where, "tools/list", params, "the list");
         foreach (tool; page["tools"].array)
         {
             const name = tool["name"].str;
@@ -165,7 +245,7 @@ void list(Where where, string start)
     }
     while (cursor.length);
     if (!shown && start.length)
-        throw new Stop("the node shows nothing that starts with " ~ start);
+        throw new NotDone(own(where.node, "nothing is listed", "the node shows nothing that starts with " ~ start));
 }
 
 void call(Where where, string name, string[] pairs)
@@ -177,20 +257,20 @@ void call(Where where, string name, string[] pairs)
     {
         const at = pair.indexOf('=');
         if (at < 1 || pair[0 .. at] == ":")
-            throw new Stop("not KEY=TEXT or KEY:=JSON: " ~ pair, 2);
+            throw new NotDone(own(pair, name ~ " was not asked for", "it is not KEY=TEXT or KEY:=JSON"), 2);
         if (pair[at - 1] == ':')
         {
             if (at + 1 == pair.length)
-                throw new Stop("not JSON: " ~ pair ~ ": nothing after :=", 2);
+                throw new NotDone(own(pair, name ~ " was not asked for", "there is nothing after :="), 2);
             try
                 arguments[pair[0 .. at - 1]] = parseJSON(pair[at + 1 .. $]);
             catch (JSONException e)
-                throw new Stop("not JSON: " ~ pair ~ ": " ~ e.msg, 2);
+                throw new NotDone(own(pair, name ~ " was not asked for", "it is not JSON: " ~ e.msg), 2);
         }
         else
             arguments[pair[0 .. at]] = pair[at + 1 .. $];
     }
-    auto r = result(where, "tools/call", JSONValue(["name": JSONValue(name), "arguments": arguments]));
+    auto r = result(where, "tools/call", JSONValue(["name": JSONValue(name), "arguments": arguments]), name);
     string text;
     if (auto c = "content" in r)
         foreach (part; c.array)
@@ -198,7 +278,7 @@ void call(Where where, string name, string[] pairs)
                 text ~= (text.length ? "\n" : "") ~ part["text"].str;
     if (auto bad = "isError" in r)
         if (bad.type == JSONType.true_)
-            throw new Stop(name ~ ": " ~ text);
+            throw new NotDone(fromNode(where.node, name, text, r.toString));
     if (auto s = "structuredContent" in r)
         writeln(s.toString);
     else
