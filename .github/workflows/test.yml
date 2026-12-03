@@ -26,4 +26,6 @@ jobs:
       - run: nix develop --command dub test
       - run: nix develop --command dub build -c cli
       - name: against a stand-in node
-        run: nix develop --command python3 ci/node_test.py bin/dq
+        run: |
+          nix develop --command ldc2 -of=/tmp/dq-node-test ci/node_test.d
+          /tmp/dq-node-test bin/dq
