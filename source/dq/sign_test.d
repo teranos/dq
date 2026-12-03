@@ -3,6 +3,7 @@ module dq.sign_test;
 version (unittest):
 
 import dq.sign;
+import sacred_error : Code, SacredError;
 
 private ubyte[32] bytes32(string hex)
 {
@@ -41,12 +42,13 @@ unittest
 
     const seed = bytes32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
     Key key;
-    assert(keyOf(seed, key) == Fault.none);
+    SacredError why;
+    assert(keyOf(seed, key, why));
 
     ubyte[16] jti = 0xab;
     char[2048] buf;
     char[] value;
-    assert(authorizationAt(buf[], "https://node.example:8770/api/x?y#z", "dq", key, 1000, jti, value) == Fault.none);
+    assert(authorizationAt(buf[], "https://node.example:8770/api/x?y#z", "dq", key, 1000, jti, value, why));
     assert(value[0 .. 7] == "Signed ");
     const parts = value[7 .. $].split(".");
     assert(parts.length == 3);
@@ -72,11 +74,12 @@ unittest
 {
     const seed = bytes32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
     Key key;
-    assert(keyOf(seed, key) == Fault.none);
+    SacredError why;
+    assert(keyOf(seed, key, why));
     char[2048] a, b;
     char[] first, second;
-    assert(authorization(a[], "http://n", "", key, first) == Fault.none);
-    assert(authorization(b[], "http://n", "", key, second) == Fault.none);
+    assert(authorization(a[], "http://n", "", key, first, why));
+    assert(authorization(b[], "http://n", "", key, second, why));
     assert(first != second);
 }
 
@@ -85,13 +88,14 @@ unittest
 {
     const seed = bytes32("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
     Key key;
-    assert(keyOf(seed, key) == Fault.none);
+    SacredError why;
+    assert(keyOf(seed, key, why));
     char[2048] buf;
     char[] value;
     foreach (url; ["", "node.example", "ftp://n", "http://", "https:///x", `http://n"`, "http://n\n"])
-        assert(authorization(buf[], url, "", key, value) == Fault.badUrl, url);
-    assert(authorization(buf[], "http://n", `a"b`, key, value) == Fault.badLabel);
-    assert(authorization(buf[0 .. 40], "http://n", "", key, value) == Fault.bufferFull);
+        assert(!authorization(buf[], url, "", key, value, why) && isCode(why, badUrl), url);
+    assert(!authorization(buf[], "http://n", `a"b`, key, value, why) && isCode(why, badLabel));
+    assert(!authorization(buf[0 .. 40], "http://n", "", key, value, why) && isCode(why, tooLong));
 }
 
 // 「[Opus 5.5] A key file is read only when it is its owner's alone and holds a seed.」
@@ -110,20 +114,21 @@ unittest
     const path = buildPath(dir, "key");
     enum seed = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
     Key key;
+    SacredError why;
 
-    assert(readKey(path.toStringz, key) == Fault.keyMissing);
+    assert(!readKey(path.toStringz, key, why) && isCode(why, keyMissing));
     write(path, seed ~ "\n");
     setAttributes(path, octal!644);
-    assert(readKey(path.toStringz, key) == Fault.keyOpenToOthers);
+    assert(!readKey(path.toStringz, key, why) && isCode(why, keyOpenToOthers));
     setAttributes(path, octal!600);
-    assert(readKey(path.toStringz, key) == Fault.none);
+    assert(readKey(path.toStringz, key, why));
     symlink(path, path ~ "-link");
-    assert(readKey((path ~ "-link").toStringz, key) == Fault.keyNotAFile);
-    assert(readKey(dir.toStringz, key) == Fault.keyNotAFile);
+    assert(!readKey((path ~ "-link").toStringz, key, why) && isCode(why, keyNotAFile));
+    assert(!readKey(dir.toStringz, key, why) && isCode(why, keyNotAFile));
     foreach (bad; ["", seed[1 .. $], seed ~ "00", "zz" ~ seed[2 .. $]])
     {
         write(path, bad);
-        assert(readKey(path.toStringz, key) == Fault.keyNotASeed, bad);
+        assert(!readKey(path.toStringz, key, why) && isCode(why, keyNotASeed), bad);
     }
 }
 
@@ -144,31 +149,32 @@ unittest
         rmdirRecurse(dir);
     const path = buildPath(dir, "a", "b", "key");
     Key made, again;
-    assert(keepKey(path.toStringz, made) == Fault.none);
+    SacredError why;
+    assert(keepKey(path.toStringz, made, why));
     assert((getAttributes(path) & octal!777) == octal!600);
     assert((getAttributes(buildPath(dir, "a")) & octal!777) == octal!700);
     assert((getAttributes(buildPath(dir, "a", "b")) & octal!777) == octal!700);
     assert(readText(path).length == 65);
     assert(dirEntries(buildPath(dir, "a", "b"), SpanMode.shallow).map!(e => e.name.baseName).array == ["key"]);
-    assert(keepKey(path.toStringz, again) == Fault.none);
+    assert(keepKey(path.toStringz, again, why));
     assert(again.public_ == made.public_);
 
     // 「[Opus 5.5] What is there and is no key stays as it is.」
     const kept = readText(path);
     setAttributes(path, octal!644);
-    assert(keepKey(path.toStringz, again) == Fault.keyOpenToOthers);
+    assert(!keepKey(path.toStringz, again, why) && isCode(why, keyOpenToOthers));
     assert(readText(path) == kept);
     const bad = buildPath(dir, "bad");
     write(bad, "not a seed");
     setAttributes(bad, octal!600);
-    assert(keepKey(bad.toStringz, again) == Fault.keyNotASeed);
+    assert(!keepKey(bad.toStringz, again, why) && isCode(why, keyNotASeed));
     assert(readText(bad) == "not a seed");
     const link = buildPath(dir, "link");
     symlink(buildPath(dir, "nowhere"), link);
-    assert(keepKey(link.toStringz, again) == Fault.keyNotAFile);
+    assert(!keepKey(link.toStringz, again, why) && isCode(why, keyNotAFile));
     assert(!exists(buildPath(dir, "nowhere")));
-    assert(keepKey(buildPath(bad, "key").toStringz, again) != Fault.none);
-    assert(keepKey("", again) != Fault.none);
+    assert(!keepKey(buildPath(bad, "key").toStringz, again, why));
+    assert(!keepKey("", again, why));
 }
 
 // 「[Opus 5.5] Of many at once, one makes the key and all hold it.」
@@ -188,14 +194,16 @@ unittest
     foreach (round; 0 .. 20)
     {
         const path = buildPath(dir, round.to!string, "key").toStringz;
-        Fault[8] faults;
+        bool[8] kept;
         ubyte[32][8] publics;
         Thread[] all;
         foreach (i; 0 .. 8)
             all ~= (int at) {
                 return new Thread({
                     Key k;
-                    faults[at] = keepKey(path, k);
+                    SacredError why;
+                    kept[at] = keepKey(path, k, why);
+                    why.release();
                     publics[at] = k.public_;
                 });
             }(i);
@@ -205,8 +213,40 @@ unittest
             t.join();
         foreach (i; 0 .. 8)
         {
-            assert(faults[i] == Fault.none, says(faults[i]));
+            assert(kept[i]);
             assert(publics[i] == publics[0]);
         }
     }
+}
+
+// 「[Opus 5.5] The system's own words reach the Error, and which call and path they are of.」
+unittest
+{
+    import std.algorithm : canFind;
+    import std.conv : octal, to;
+    import std.file : mkdirRecurse, rmdirRecurse, setAttributes, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.string : toStringz;
+
+    const dir = buildPath(tempDir, "dq-why-" ~ thisProcessID.to!string);
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    Key key;
+    SacredError why;
+    const none = buildPath(dir, "none");
+    assert(!readKey(none.toStringz, key, why));
+    assert(why.source == "dq");
+    assert(why.context.surface == none);
+    assert(why.why.canFind("open") && why.why.canFind("errno"), why.why);
+    assert(why.location.canFind("sign.d"));
+    assert(why.at.length == 20);
+
+    // 「[Opus 5.5] Where a directory stands in the way of no directory, mkdir says it, of that path.」
+    const file = buildPath(dir, "file");
+    write(file, "x");
+    assert(!keepKey(buildPath(file, "sub", "key").toStringz, key, why));
+    assert(why.why.canFind("errno"), why.why);
+    why.release();
 }

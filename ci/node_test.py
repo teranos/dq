@@ -14,6 +14,12 @@ import threading
 DQ = os.path.abspath(sys.argv[1])
 spent = set()
 
+# 「[Opus 5.5] A node's own Error, in each of the two shapes sacred-error reads.」
+NEW = {"id": "n-1", "severity": "SEVERITY_WARN", "at": "2026-12-03T10:00:00Z", "title": "no", "surface": "node",
+       "chain": [{"source": "node", "location": "a.go:1", "message": "because"}], "later": {"kept": True}}
+OLD = {"id": "o-1", "severity": "warn", "context": {"surface": "node"}, "title": "no", "why": "because",
+       "at": "2026-12-03T10:00:00Z"}
+
 
 class Node(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -48,7 +54,17 @@ class Node(http.server.BaseHTTPRequestHandler):
             else:
                 out["result"] = {"tools": [{"name": "b_two"}]}
             return self.answer(200, "application/json", "\t" + json.dumps(out))
-        if asked["name"] == "a_one":
+        if asked["name"] == "refuses_new":
+            return self.answer(403, "application/json", json.dumps(NEW))
+        if asked["name"] == "refuses_old":
+            return self.answer(403, "application/json", json.dumps(OLD))
+        if asked["name"] == "refuses_plain":
+            return self.answer(403, "text/plain", "go away")
+        if asked["name"] == "data":
+            out["error"] = {"code": 1, "message": "no", "data": NEW}
+        elif asked["name"] == "is_error":
+            out["result"] = {"isError": True, "content": [{"type": "text", "text": json.dumps(NEW)}]}
+        elif asked["name"] == "a_one":
             out["result"] = {"content": [], "structuredContent": asked["arguments"]}
         else:
             out["error"] = {"code": -32602, "message": "unknown tool"}
@@ -88,5 +104,29 @@ check("bad JSON", dq("call", "a_one", "x:={")[0], 2)
 check("for another node", dq("list", audience="http://other.example")[0], 1)
 check("no key", dq("list", home=tempfile.mkdtemp())[0], 1)
 check("usage", dq()[0], 2)
+
+
+def failed(name):
+    code, out, err = dq("--json", "call", name)
+    check(name + " exits", (code, out), (1, ""))
+    return json.loads(err)
+
+
+# 「[Opus 5.5] The node's Error comes back as the node made it, a member dq does not know included.」
+for name in ("refuses_new", "data", "is_error"):
+    e = failed(name)
+    passed = e.pop("passed")
+    check(name + " is the node's Error", e, NEW)
+    check(name + " has dq's one line", len(passed), 1)
+e = failed("refuses_old")
+check("refuses_old has dq's one line", len(e.pop("trace")), 1)
+check("refuses_old is the node's Error", e, OLD)
+e = failed("refuses_plain")
+check("plain words are kept whole", (e["raw"], e["source"]), ("go away", "dq"))
+e = failed("nope")
+check("unknown tool says the node's words", (e["why"], e["source"]), ("unknown tool", "dq"))
+code, _, err = dq("--json", "list", home=tempfile.mkdtemp())
+check("no key has its code", json.loads(err)["code"], {"domain": "dq", "reason": "key-missing"})
+
 os.chmod(home + "/.qntx/key", 0o644)
 check("open key", dq("list")[0], 1)

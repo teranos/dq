@@ -4,6 +4,7 @@ module dq.mcp;
 
 import core.stdc.config : c_long;
 import dq.sign;
+import sacred_error : SacredError, pass;
 
 extern (C) nothrow @nogc
 {
@@ -26,8 +27,6 @@ enum maxBytes = 16 * 1024 * 1024;
 /// 「[Opus 5.5] What came back. Free it with clear.」
 struct Answer
 {
-    Fault signing; /// why nothing was sent
-    const(char)* transport; /// why no answer came, or null
     long status;
     char* bytes;
     size_t length;
@@ -56,24 +55,22 @@ struct Answer
     }
 }
 
-/// 「[Opus 5.5] Posts request, a JSON-RPC message, to node's /mcp. The signature is made」
+/// 「[Opus 5.5] Posts request, a JSON-RPC message, to node's /mcp, and answers whether it」
+/// 「[Opus 5.5] was done. why is the Error when it was not. The signature is made」
 /// 「[Opus 5.5] out to audience, or to node when audience is empty.」
-void ask(const(char)[] node, const(char)[] audience, const(char)[] label, ref const Key key,
-        const(char)[] request, ref Answer answer, int seconds = 60)
+bool ask(const(char)[] node, const(char)[] audience, const(char)[] label, ref const Key key,
+        const(char)[] request, ref Answer answer, ref SacredError why, int seconds = 60)
 {
     import core.stdc.stdio : snprintf;
 
     char[2048] signed = void;
     char[] value;
-    answer.signing = authorization(signed[], audience.length ? audience : node, label, key, value);
-    if (answer.signing != Fault.none)
-        return;
+    enum title = "the node was not asked";
+    if (!authorization(signed[], audience.length ? audience : node, label, key, value, why))
+        return false;
     const origin = originOf(node);
     if (origin.length == 0 || origin.length > 1000)
-    {
-        answer.signing = Fault.badUrl;
-        return;
-    }
+        return not(why, badUrl, node, title, "it is not http://host or https://host, or is too long");
 
     char[1100] url = void;
     snprintf(url.ptr, url.length, "%.*s/mcp", cast(int) origin.length, origin.ptr);
@@ -81,16 +78,10 @@ void ask(const(char)[] node, const(char)[] audience, const(char)[] label, ref co
     snprintf(header.ptr, header.length, "Authorization: %.*s", cast(int) value.length, value.ptr);
 
     if (curl_global_init(3) != 0)
-    {
-        answer.transport = "curl did not start";
-        return;
-    }
+        return not(why, noAnswer, node, title, "curl did not start");
     auto h = curl_easy_init();
     if (h is null)
-    {
-        answer.transport = "curl did not start";
-        return;
-    }
+        return not(why, noAnswer, node, title, "curl did not start");
     scope (exit)
         curl_easy_cleanup(h);
     void* headers;
@@ -104,10 +95,7 @@ void ask(const(char)[] node, const(char)[] audience, const(char)[] label, ref co
     {
         auto grown = curl_slist_append(headers, line);
         if (grown is null)
-        {
-            answer.transport = "out of memory";
-            return;
-        }
+            return not(why, noAnswer, node, title, "out of memory");
         headers = grown;
     }
 
@@ -122,19 +110,35 @@ void ask(const(char)[] node, const(char)[] audience, const(char)[] label, ref co
          || curl_easy_setopt(h, 78, cast(c_long) 10) // CONNECTTIMEOUT
          || curl_easy_setopt(h, 99, cast(c_long) 1) // NOSIGNAL
          || curl_easy_setopt(h, 52, cast(c_long) 0)) // FOLLOWLOCATION
-    {
-        answer.transport = "curl refused an option";
-        return;
-    }
+        return not(why, noAnswer, node, title, "curl refused an option");
     const went = curl_easy_perform(h);
     if (went != 0)
     {
-        answer.transport = answer.tooBig ? "the answer is too big" : curl_easy_strerror(went);
-        return;
+        import core.stdc.string : strlen;
+
+        const said = curl_easy_strerror(went);
+        return not(why, noAnswer, url[0 .. strlen(url.ptr)], "the node did not answer",
+                answer.tooBig ? "the answer is too big" : said[0 .. strlen(said)]);
     }
     c_long status;
     curl_easy_getinfo(h, 0x200002, &status);
     answer.status = status;
+    if (status == 200)
+        return true;
+
+    // 「[Opus 5.5] The node's Error as it made it, or its answer whole, with dq's one line.」
+    char[1200] hop = void;
+    auto n = snprintf(hop.ptr, hop.length, "dq asked %s, which answered %ld", url.ptr, status);
+    if (n < 0)
+        n = 0;
+    if (n >= hop.length)
+        n = cast(int) hop.length - 1;
+    auto received = here.receive(origin, answer.body_);
+    scope (exit)
+        received.release();
+    why.release();
+    why = pass(received, hop[0 .. n]);
+    return false;
 }
 
 private extern (C) size_t take(const(char)* p, size_t size, size_t n, void* to)
