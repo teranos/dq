@@ -1,6 +1,6 @@
 module main;
 
-import std.json : JSONType, JSONValue, parseJSON;
+import std.json : JSONException, JSONType, JSONValue, parseJSON;
 import std.stdio : stderr, stdout, write, writeln;
 import dq.mcp;
 import dq.sign;
@@ -179,7 +179,14 @@ void call(Where where, string name, string[] pairs)
         if (at < 1 || pair[0 .. at] == ":")
             throw new Stop("not KEY=TEXT or KEY:=JSON: " ~ pair, 2);
         if (pair[at - 1] == ':')
-            arguments[pair[0 .. at - 1]] = parseJSON(pair[at + 1 .. $]);
+        {
+            if (at + 1 == pair.length)
+                throw new Stop("not JSON: " ~ pair ~ ": nothing after :=", 2);
+            try
+                arguments[pair[0 .. at - 1]] = parseJSON(pair[at + 1 .. $]);
+            catch (JSONException e)
+                throw new Stop("not JSON: " ~ pair ~ ": " ~ e.msg, 2);
+        }
         else
             arguments[pair[0 .. at]] = pair[at + 1 .. $];
     }

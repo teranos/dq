@@ -165,7 +165,8 @@ char[] message(return scope char[] text)
     import core.stdc.string : memmove;
 
     size_t start;
-    while (start < text.length && (text[start] == ' ' || text[start] == '\n' || text[start] == '\r'))
+    while (start < text.length && (text[start] == ' ' || text[start] == '\t'
+            || text[start] == '\n' || text[start] == '\r'))
         start++;
     if (start < text.length && text[start] == '{')
         return text[start .. $];
@@ -176,12 +177,11 @@ char[] message(return scope char[] text)
     while (at < text.length)
     {
         size_t end = at;
-        while (end < text.length && text[end] != '\n')
+        while (end < text.length && text[end] != '\n' && text[end] != '\r')
             end++;
-        size_t stop = end;
-        if (stop > at && text[stop - 1] == '\r')
-            stop--;
-        auto line = text[at .. stop];
+        // 「[Opus 5.5] A line ends in CR, LF or both. Seen before the joining below writes.」
+        const next = end + 1 < text.length && text[end] == '\r' && text[end + 1] == '\n' ? end + 2 : end + 1;
+        auto line = text[at .. end];
         if (line.length >= 5 && line[0 .. 5] == "data:")
         {
             size_t skip = line.length > 5 && line[5] == ' ' ? 6 : 5;
@@ -192,14 +192,14 @@ char[] message(return scope char[] text)
             }
             else
                 text[to++] = '\n';
-            const len = stop - (at + skip);
+            const len = end - (at + skip);
             memmove(text.ptr + to, text.ptr + at + skip, len);
             to += len;
             last = text[from .. to];
         }
         else if (line.length == 0)
             open = false;
-        at = end + 1;
+        at = next;
     }
     return last;
 }
