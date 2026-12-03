@@ -243,10 +243,20 @@ unittest
     assert(why.location.canFind("sign.d"));
     assert(why.at.length == 20);
 
-    // 「[Opus 5.5] Where a directory stands in the way of no directory, mkdir says it, of that path.」
-    const file = buildPath(dir, "file");
-    write(file, "x");
-    assert(!keepKey(buildPath(file, "sub", "key").toStringz, key, why));
-    assert(why.why.canFind("errno"), why.why);
+    // 「[Opus 5.5] A directory that cannot be made: mkdir says so, of that directory. Root makes it anyway.」
+    import core.sys.posix.unistd : geteuid;
+
+    if (geteuid() != 0)
+    {
+        const locked = buildPath(dir, "locked");
+        mkdirRecurse(locked);
+        setAttributes(locked, octal!500);
+        scope (exit)
+            setAttributes(locked, octal!700);
+        assert(!keepKey(buildPath(locked, "sub", "key").toStringz, key, why));
+        assert(isCode(why, keyNotMade));
+        assert(why.why.canFind("mkdir") && why.why.canFind("errno"), why.why);
+        assert(why.context.surface == buildPath(locked, "sub"), why.context.surface);
+    }
     why.release();
 }
