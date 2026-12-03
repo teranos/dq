@@ -126,3 +126,87 @@ unittest
         assert(readKey(path.toStringz, key) == Fault.keyNotASeed, bad);
     }
 }
+
+// 「[Opus 5.5] A key is made once, whole, its owner's alone, in directories that are too.」
+unittest
+{
+    import std.algorithm : map;
+    import std.array : array;
+    import std.conv : octal, to;
+    import std.file : dirEntries, exists, getAttributes, mkdirRecurse, readText, rmdirRecurse, setAttributes, SpanMode, symlink, tempDir, write;
+    import std.path : baseName, buildPath;
+    import std.process : thisProcessID;
+    import std.string : toStringz;
+
+    const dir = buildPath(tempDir, "dq-keep-" ~ thisProcessID.to!string);
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    const path = buildPath(dir, "a", "b", "key");
+    Key made, again;
+    assert(keepKey(path.toStringz, made) == Fault.none);
+    assert((getAttributes(path) & octal!777) == octal!600);
+    assert((getAttributes(buildPath(dir, "a")) & octal!777) == octal!700);
+    assert((getAttributes(buildPath(dir, "a", "b")) & octal!777) == octal!700);
+    assert(readText(path).length == 65);
+    assert(dirEntries(buildPath(dir, "a", "b"), SpanMode.shallow).map!(e => e.name.baseName).array == ["key"]);
+    assert(keepKey(path.toStringz, again) == Fault.none);
+    assert(again.public_ == made.public_);
+
+    // 「[Opus 5.5] What is there and is no key stays as it is.」
+    const kept = readText(path);
+    setAttributes(path, octal!644);
+    assert(keepKey(path.toStringz, again) == Fault.keyOpenToOthers);
+    assert(readText(path) == kept);
+    const bad = buildPath(dir, "bad");
+    write(bad, "not a seed");
+    setAttributes(bad, octal!600);
+    assert(keepKey(bad.toStringz, again) == Fault.keyNotASeed);
+    assert(readText(bad) == "not a seed");
+    const link = buildPath(dir, "link");
+    symlink(buildPath(dir, "nowhere"), link);
+    assert(keepKey(link.toStringz, again) == Fault.keyNotAFile);
+    assert(!exists(buildPath(dir, "nowhere")));
+    assert(keepKey(buildPath(bad, "key").toStringz, again) != Fault.none);
+    assert(keepKey("", again) != Fault.none);
+}
+
+// 「[Opus 5.5] Of many at once, one makes the key and all hold it.」
+unittest
+{
+    import core.thread : Thread;
+    import std.conv : to;
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.string : toStringz;
+
+    const dir = buildPath(tempDir, "dq-race-" ~ thisProcessID.to!string);
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    foreach (round; 0 .. 20)
+    {
+        const path = buildPath(dir, round.to!string, "key").toStringz;
+        Fault[8] faults;
+        ubyte[32][8] publics;
+        Thread[] all;
+        foreach (i; 0 .. 8)
+            all ~= (int at) {
+                return new Thread({
+                    Key k;
+                    faults[at] = keepKey(path, k);
+                    publics[at] = k.public_;
+                });
+            }(i);
+        foreach (t; all)
+            t.start();
+        foreach (t; all)
+            t.join();
+        foreach (i; 0 .. 8)
+        {
+            assert(faults[i] == Fault.none, says(faults[i]));
+            assert(publics[i] == publics[0]);
+        }
+    }
+}

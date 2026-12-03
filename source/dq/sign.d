@@ -10,6 +10,7 @@ extern (C) nothrow @nogc
     int crypto_sign_verify_detached(const(ubyte)* sig, const(ubyte)* m, ulong mlen, const(ubyte)* pk);
     void randombytes_buf(void* buf, size_t size);
     void sodium_memzero(void* pnt, size_t len);
+    private int mkdirat(int fd, const(char)* path, uint mode);
 }
 
 nothrow @nogc:
@@ -32,6 +33,7 @@ enum Fault
     badUrl,
     badLabel,
     bufferFull,
+    keyNotMade,
 }
 
 string says(Fault f)
@@ -50,6 +52,7 @@ string says(Fault f)
     case Fault.badUrl: return "the URL is not http://host or https://host";
     case Fault.badLabel: return "the label holds a quote, backslash or control character";
     case Fault.bufferFull: return "the buffer is too small for the signature";
+    case Fault.keyNotMade: return "no key is kept there, and none could be made";
     }
 }
 
@@ -152,6 +155,90 @@ Fault readKey(const(char)* path, ref Key key)
         seed[i] = cast(ubyte)(hi << 4 | lo);
     }
     return keyOf(seed, key);
+}
+
+/// 「[Opus 5.5] Reads the key at path, made there first when there is none. A key already」
+/// 「[Opus 5.5] there is never written over, and one that cannot be read is never replaced.」
+Fault keepKey(const(char)* path, ref Key key)
+{
+    auto fault = readKey(path, key);
+    if (fault != Fault.keyMissing)
+        return fault;
+    fault = makeKey(path);
+    return fault == Fault.none ? readKey(path, key) : fault;
+}
+
+/// 「[Opus 5.5] Keeps a new random seed at path, in directories made owner-only where they」
+/// 「[Opus 5.5] are missing. It is written whole under another name and linked into place, so」
+/// 「[Opus 5.5] no reader sees half of it. Where another process was first, its key stands.」
+private Fault makeKey(const(char)* path)
+{
+    import core.stdc.errno : errno, EEXIST, EINTR;
+    import core.stdc.string : strlen;
+    import core.sys.posix.fcntl : open, O_CREAT, O_EXCL, O_NOFOLLOW, O_WRONLY;
+    import core.sys.posix.unistd : close, fsync, link, unlink, write;
+
+    if (sodium_init() < 0)
+        return Fault.sodium;
+    const all = path[0 .. strlen(path)];
+
+    char[4096] spare = void;
+    auto name = Out(spare[]);
+    name.put(all);
+    name.put(".");
+    ubyte[8] own = void;
+    randombytes_buf(own.ptr, own.length);
+    name.putHex(own[]);
+    name.put("\0");
+    if (name.full)
+        return Fault.keyNotMade;
+
+    foreach (i; 1 .. all.length)
+    {
+        if (spare[i] != '/')
+            continue;
+        spare[i] = 0;
+        const made = mkdirat(workingDirectory, spare.ptr, 0x1c0); // 0700
+        const failed = made != 0 && errno != EEXIST;
+        spare[i] = '/';
+        if (failed)
+            return Fault.keyNotMade;
+    }
+
+    ubyte[seedBytes] seed = void;
+    char[2 * seedBytes + 1] text = void;
+    scope (exit)
+    {
+        sodium_memzero(seed.ptr, seed.length);
+        sodium_memzero(text.ptr, text.length);
+    }
+    randombytes_buf(seed.ptr, seed.length);
+    auto hex = Out(text[]);
+    hex.putHex(seed[]);
+    hex.put("\n");
+
+    const fd = open(spare.ptr, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0x180); // 0600
+    if (fd < 0)
+        return Fault.keyNotMade;
+    scope (exit)
+        unlink(spare.ptr);
+    size_t n;
+    bool wrote = true;
+    while (wrote && n < text.length)
+    {
+        const put = write(fd, text.ptr + n, text.length - n);
+        if (put < 0 && errno == EINTR)
+            continue;
+        if (put <= 0)
+            wrote = false;
+        else
+            n += put;
+    }
+    if (wrote && fsync(fd) != 0)
+        wrote = false;
+    if (close(fd) != 0 || !wrote)
+        return Fault.keyNotMade;
+    return link(spare.ptr, path) == 0 || errno == EEXIST ? Fault.none : Fault.keyNotMade;
 }
 
 /// 「[Opus 5.5] Writes the Authorization value for one request to url into buf; value is the」
@@ -270,6 +357,10 @@ const(char)[] originOf(const(char)[] url)
 }
 
 private:
+
+/// 「[Opus 5.5] Where a relative path starts: fcntl.h's AT_FDCWD.」
+version (OSX) enum workingDirectory = -2;
+else enum workingDirectory = -100;
 
 struct Out
 {
