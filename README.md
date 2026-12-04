@@ -2,4 +2,4 @@
 
 `dq` client written for QNTX in D-lang
 
-lib
+「[Opus 5.5] lib」
