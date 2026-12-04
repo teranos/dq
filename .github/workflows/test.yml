@@ -21,6 +21,6 @@ jobs:
         run: |
           git clone -q https://github.com/teranos/sacred-error.git /tmp/sacred-error
           git -C /tmp/sacred-error checkout -q 54f3f4be6f3da8b09246cceecc966fc99cae1031
-          nix develop --command ldc2 -betterC -c -Isource -I/tmp/sacred-error/d source/dq/sign.d source/dq/mcp.d /tmp/sacred-error/d/sacred_error.d -od=/tmp/dq-betterc
+          nix develop --command ldc2 -betterC -c -Isource -I/tmp/sacred-error/d source/dq/sign.d /tmp/sacred-error/d/sacred_error.d -od=/tmp/dq-betterc
       - run: nix develop --command dub build -c library
       - run: nix develop --command dub test
