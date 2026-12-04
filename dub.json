@@ -20,6 +20,23 @@
             ]
         },
         {
+            "name": "cli",
+            "targetType": "executable",
+            "targetPath": "bin",
+            "sourcePaths": [
+                "source",
+                "cli"
+            ],
+            "importPaths": [
+                "source"
+            ],
+            "excludedSourceFiles": [
+                "source/dq/*_test.d"
+            ],
+            "mainSourceFile": "cli/main.d",
+            "targetName": "dq"
+        },
+        {
             "name": "unittest",
             "targetType": "executable",
             "targetName": "dq-test",

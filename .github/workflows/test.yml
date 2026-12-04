@@ -24,3 +24,12 @@ jobs:
           nix develop --command ldc2 -betterC -c -Isource -I/tmp/sacred-error/d source/dq/sign.d /tmp/sacred-error/d/sacred_error.d -od=/tmp/dq-betterc
       - run: nix develop --command dub build -c library
       - run: nix develop --command dub test
+      - run: nix develop --command dub build -c cli
+      - name: dq sign
+        run: |
+          export HOME=$(mktemp -d)
+          mkdir -m 700 $HOME/.qntx
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > $HOME/.qntx/key
+          chmod 600 $HOME/.qntx/key
+          bin/dq sign https://node.example/api | grep -q '^Signed '
+          ! bin/dq sign
