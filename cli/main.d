@@ -28,8 +28,9 @@ enum
 {
     URL = 10_002,
     HTTPHEADER = 10_023,
-    POSTFIELDS = 10_015,
+    COPYPOSTFIELDS = 10_165,
     POSTFIELDSIZE = 60,
+    NOBODY = 44,
     CUSTOMREQUEST = 10_036,
     WRITEFUNCTION = 20_011,
     WRITEDATA = 10_001,
@@ -73,6 +74,24 @@ bool read(string[] args, ref Asked a)
             a.url = arg;
     }
     return a.url.length > 0;
+}
+
+/// 「[Opus 5.5] Whether a header names the body's type. A header's name is read without case.」
+bool namesType(string header)
+{
+    import std.uni : icmp;
+
+    enum name = "content-type:";
+    return header.length >= name.length && icmp(header[0 .. name.length], name) == 0;
+}
+
+unittest
+{
+    assert(namesType("Content-Type: text/plain"));
+    assert(namesType("CONTENT-TYPE: text/plain"));
+    assert(namesType("content-type:text/plain"));
+    assert(!namesType("Accept: application/json"));
+    assert(!namesType("Content"));
 }
 
 extern (C) size_t take(char* p, size_t size, size_t n, void*)
@@ -128,7 +147,7 @@ int main(string[] args)
     bool typed;
     foreach (header; ["Authorization: " ~ value.idup] ~ a.headers)
     {
-        if (header.length >= 13 && (header[0 .. 13] == "Content-Type:" || header[0 .. 13] == "content-type:"))
+        if (namesType(header))
             typed = true;
         headers = curl_slist_append(headers, header.toStringz);
     }
@@ -143,11 +162,15 @@ int main(string[] args)
     curl_easy_setopt(h, WRITEFUNCTION, &take);
     if (a.hasBody)
     {
+        // 「[Opus 5.5] curl keeps its own copy of the body: the size first, as it copies that many bytes.」
         curl_easy_setopt(h, POSTFIELDSIZE, cast(c_long) a.body_.length);
-        curl_easy_setopt(h, POSTFIELDS, a.body_.toStringz);
+        curl_easy_setopt(h, COPYPOSTFIELDS, a.body_.ptr);
     }
     if (a.method.length)
         curl_easy_setopt(h, CUSTOMREQUEST, a.method.toStringz);
+    // 「[Opus 5.5] A HEAD is answered with no body, and curl waits for one unless it is told.」
+    if (a.method == "HEAD")
+        curl_easy_setopt(h, NOBODY, cast(c_long) 1);
 
     const went = curl_easy_perform(h);
     stdout.flush();
