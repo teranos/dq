@@ -34,7 +34,10 @@
                 "source/dq/*_test.d"
             ],
             "mainSourceFile": "cli/main.d",
-            "targetName": "dq"
+            "targetName": "dqurl",
+            "libs": [
+                "curl"
+            ]
         },
         {
             "name": "unittest",

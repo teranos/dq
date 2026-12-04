@@ -1,19 +1,96 @@
-/// 「[Opus 5.5] dq sign URL: the Authorization value for one request to URL, signed by ~/.qntx/key.」
+/// 「[Opus 5.5] dqurl URL: one request to URL, signed by ~/.qntx/key, sent, and the node's answer printed.」
 module main;
 
-import std.stdio : stderr, writeln;
+import core.stdc.config : c_long;
+import std.stdio : stderr, stdout;
+import std.string : toStringz;
 import dq.sign;
 import sacred_error : SacredError;
 
-enum usage = "usage: dq sign URL";
+enum usage = "usage: dqurl URL [-X METHOD] [-d BODY] [-H 'Name: value']...";
+
+extern (C) nothrow @nogc
+{
+    alias Handle = void*;
+    int curl_global_init(c_long flags);
+    Handle curl_easy_init();
+    void curl_easy_cleanup(Handle);
+    int curl_easy_setopt(Handle, int, ...);
+    int curl_easy_getinfo(Handle, int, ...);
+    int curl_easy_perform(Handle);
+    const(char)* curl_easy_strerror(int);
+    void* curl_slist_append(void*, const(char)*);
+    void curl_slist_free_all(void*);
+}
+
+// 「[Opus 5.5] libcurl's option numbers (curl.h).」
+enum
+{
+    URL = 10_002,
+    HTTPHEADER = 10_023,
+    POSTFIELDS = 10_015,
+    POSTFIELDSIZE = 60,
+    CUSTOMREQUEST = 10_036,
+    WRITEFUNCTION = 20_011,
+    WRITEDATA = 10_001,
+    CONNECTTIMEOUT = 78,
+    NOSIGNAL = 99,
+    RESPONSE_CODE = 0x200002,
+}
+
+/// 「[Opus 5.5] What was asked for on the command line.」
+struct Asked
+{
+    string url, method, body_;
+    string[] headers;
+    bool hasBody;
+}
+
+/// 「[Opus 5.5] The request, read from the arguments. Null when they do not make one.」
+bool read(string[] args, ref Asked a)
+{
+    for (size_t i = 0; i < args.length; i++)
+    {
+        const arg = args[i];
+        if (arg == "-X" || arg == "-d" || arg == "-H")
+        {
+            if (i + 1 == args.length)
+                return false;
+            const value = args[++i];
+            if (arg == "-X")
+                a.method = value;
+            else if (arg == "-d")
+            {
+                a.body_ = value;
+                a.hasBody = true;
+            }
+            else
+                a.headers ~= value;
+        }
+        else if (a.url.length || (arg.length && arg[0] == '-'))
+            return false;
+        else
+            a.url = arg;
+    }
+    return a.url.length > 0;
+}
+
+extern (C) size_t take(char* p, size_t size, size_t n, void*)
+{
+    const more = size * n;
+    stdout.rawWrite(p[0 .. more]);
+    return more;
+}
 
 int main(string[] args)
 {
-    if (args.length != 3 || args[1] != "sign")
+    Asked a;
+    if (!read(args[1 .. $], a))
     {
         stderr.writeln(usage);
         return 2;
     }
+
     char[4096] path;
     Key key;
     char[2048] buf;
@@ -22,14 +99,91 @@ int main(string[] args)
     scope (exit)
         why.release();
     if (!defaultKeyPath(path[], why) || !readKey(path.ptr, key, why)
-            || !authorization(buf[], args[2], "dq", key, value, why))
+            || !authorization(buf[], a.url, "dqurl", key, value, why))
     {
         if (!why.made)
-            stderr.writeln("dq: it was not signed, and there was no memory to say why");
+            stderr.writeln("dqurl: it was not signed, and there was no memory to say why");
         else
-            stderr.writeln("dq: ", why.context.surface, ": ", why.title, ": ", why.why);
+            stderr.writeln("dqurl: ", why.context.surface, ": ", why.title, ": ", why.why);
         return 1;
     }
-    writeln(value);
+
+    if (curl_global_init(3) != 0)
+    {
+        stderr.writeln("dqurl: curl did not start");
+        return 1;
+    }
+    auto h = curl_easy_init();
+    if (h is null)
+    {
+        stderr.writeln("dqurl: curl did not start");
+        return 1;
+    }
+    scope (exit)
+        curl_easy_cleanup(h);
+
+    void* headers;
+    scope (exit)
+        curl_slist_free_all(headers);
+    bool typed;
+    foreach (header; ["Authorization: " ~ value.idup] ~ a.headers)
+    {
+        if (header.length >= 13 && (header[0 .. 13] == "Content-Type:" || header[0 .. 13] == "content-type:"))
+            typed = true;
+        headers = curl_slist_append(headers, header.toStringz);
+    }
+    // 「[Opus 5.5] A node reads a body as JSON, so one sent without a type is said to be JSON.」
+    if (a.hasBody && !typed)
+        headers = curl_slist_append(headers, "Content-Type: application/json");
+
+    curl_easy_setopt(h, URL, a.url.toStringz);
+    curl_easy_setopt(h, HTTPHEADER, headers);
+    curl_easy_setopt(h, CONNECTTIMEOUT, cast(c_long) 10);
+    curl_easy_setopt(h, NOSIGNAL, cast(c_long) 1);
+    curl_easy_setopt(h, WRITEFUNCTION, &take);
+    if (a.hasBody)
+    {
+        curl_easy_setopt(h, POSTFIELDSIZE, cast(c_long) a.body_.length);
+        curl_easy_setopt(h, POSTFIELDS, a.body_.toStringz);
+    }
+    if (a.method.length)
+        curl_easy_setopt(h, CUSTOMREQUEST, a.method.toStringz);
+
+    const went = curl_easy_perform(h);
+    stdout.flush();
+    if (went != 0)
+    {
+        import std.string : fromStringz;
+
+        stderr.writeln("dqurl: ", a.url, ": ", curl_easy_strerror(went).fromStringz);
+        return 1;
+    }
+    c_long status;
+    curl_easy_getinfo(h, RESPONSE_CODE, &status);
+    if (status >= 400)
+    {
+        stderr.writeln("dqurl: ", a.url, " answered ", status);
+        return 1;
+    }
     return 0;
+}
+
+/// 「[Opus 5.5] What the command line makes of its arguments.」
+unittest
+{
+    Asked a;
+    assert(read(["https://n.example/x"], a) && a.url == "https://n.example/x" && !a.hasBody);
+    a = Asked.init;
+    assert(read(["https://n.example/x", "-X", "POST", "-d", "{}", "-H", "A: b"], a));
+    assert(a.method == "POST" && a.body_ == "{}" && a.hasBody && a.headers == ["A: b"]);
+    a = Asked.init;
+    assert(read(["-X", "DELETE", "https://n.example/x"], a) && a.method == "DELETE");
+    a = Asked.init;
+    assert(!read([], a));
+    a = Asked.init;
+    assert(!read(["https://n.example/x", "-d"], a), "an option with no value");
+    a = Asked.init;
+    assert(!read(["https://n.example/x", "https://n.example/y"], a), "two URLs");
+    a = Asked.init;
+    assert(!read(["--json", "https://n.example/x"], a), "an option dqurl does not have");
 }
