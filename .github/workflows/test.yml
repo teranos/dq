@@ -25,11 +25,19 @@ jobs:
       - run: nix develop --command dub build -c library
       - run: nix develop --command dub test
       - run: nix develop --command dub build -c cli
-      - name: dq sign
+      - name: dqurl's own tests
         run: |
+          nix develop --command dub build -c cli --build=unittest
+          bin/dqurl
+      - name: dqurl signs, and says why a request was not done
+        run: |
+          nix develop --command dub build -c cli
+          status=0
+          bin/dqurl || status=$?
+          test "$status" -eq 2
           export HOME=$(mktemp -d)
           mkdir -m 700 $HOME/.qntx
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > $HOME/.qntx/key
           chmod 600 $HOME/.qntx/key
-          bin/dq sign https://node.example/api | grep -q '^Signed '
-          ! bin/dq sign
+          if bin/dqurl http://127.0.0.1:1/am/version 2> err; then exit 1; fi
+          grep -q '^dqurl: http://127.0.0.1:1/am/version: ' err
