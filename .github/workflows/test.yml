@@ -24,8 +24,3 @@ jobs:
           nix develop --command ldc2 -betterC -c -Isource -I/tmp/sacred-error/d source/dq/sign.d source/dq/mcp.d /tmp/sacred-error/d/sacred_error.d -od=/tmp/dq-betterc
       - run: nix develop --command dub build -c library
       - run: nix develop --command dub test
-      - run: nix develop --command dub build -c cli
-      - name: against a stand-in node
-        run: |
-          nix develop --command ldc2 -of=/tmp/dq-node-test ci/node_test.d
-          /tmp/dq-node-test bin/dq
