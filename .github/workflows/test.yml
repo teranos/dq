@@ -21,11 +21,15 @@ jobs:
         run: |
           git clone -q https://github.com/teranos/sacred-error.git /tmp/sacred-error
           git -C /tmp/sacred-error checkout -q 54f3f4be6f3da8b09246cceecc966fc99cae1031
-          nix develop --command ldc2 -betterC -c -Isource -I/tmp/sacred-error/d source/dq/sign.d source/dq/mcp.d /tmp/sacred-error/d/sacred_error.d -od=/tmp/dq-betterc
+          nix develop --command ldc2 -betterC -c -Isource -I/tmp/sacred-error/d source/dq/sign.d /tmp/sacred-error/d/sacred_error.d -od=/tmp/dq-betterc
       - run: nix develop --command dub build -c library
       - run: nix develop --command dub test
       - run: nix develop --command dub build -c cli
-      - name: against a stand-in node
+      - name: dq sign
         run: |
-          nix develop --command ldc2 -of=/tmp/dq-node-test ci/node_test.d
-          /tmp/dq-node-test bin/dq
+          export HOME=$(mktemp -d)
+          mkdir -m 700 $HOME/.qntx
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > $HOME/.qntx/key
+          chmod 600 $HOME/.qntx/key
+          bin/dq sign https://node.example/api | grep -q '^Signed '
+          ! bin/dq sign

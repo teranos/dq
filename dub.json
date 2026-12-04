@@ -3,8 +3,7 @@
     "description": "client written for QNTX in D-lang",
     "license": "MIT",
     "libs": [
-        "sodium",
-        "curl"
+        "sodium"
     ],
     "configurations": [
         {
