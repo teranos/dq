@@ -8,7 +8,7 @@
 「[Opus 5.5] ~/.qntx/key or, with --door, as nothing; nothing is stored, so store and erase do nothing.」
 
 ```ini
-[credential "https://github.com"]
+「[Opus 5.5] [credential "https://github.com"]」
 	helper = !git-credential-dq --to http://127.0.0.1:8770
 	useHttpPath = true
 ```
