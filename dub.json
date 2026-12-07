@@ -40,6 +40,26 @@
             ]
         },
         {
+            "name": "git",
+            "targetType": "executable",
+            "targetPath": "bin",
+            "sourcePaths": [
+                "source",
+                "git"
+            ],
+            "importPaths": [
+                "source"
+            ],
+            "excludedSourceFiles": [
+                "source/dq/*_test.d"
+            ],
+            "mainSourceFile": "git/main.d",
+            "targetName": "git-credential-dq",
+            "libs": [
+                "curl"
+            ]
+        },
+        {
             "name": "unittest",
             "targetType": "executable",
             "targetName": "dq-test",
