@@ -41,3 +41,21 @@ jobs:
           chmod 600 $HOME/.qntx/key
           if bin/dqurl http://127.0.0.1:1/am/version 2> err; then exit 1; fi
           grep -q '^dqurl: http://127.0.0.1:1/am/version: ' err
+      - name: git-credential-dq's own tests
+        run: |
+          nix develop --command dub build -c git --build=unittest
+          bin/git-credential-dq
+      - name: git-credential-dq answers git, and says why a credential was not minted
+        run: |
+          nix develop --command dub build -c git
+          status=0
+          bin/git-credential-dq get || status=$?
+          test "$status" -eq 2
+          export HOME=$(mktemp -d)
+          mkdir -m 700 $HOME/.qntx
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > $HOME/.qntx/key
+          chmod 600 $HOME/.qntx/key
+          printf 'protocol=https\nhost=example.org\npath=a/b\n\n' | bin/git-credential-dq --to http://127.0.0.1:1 get > out
+          test ! -s out
+          if printf 'protocol=https\nhost=github.com\npath=teranos/QNTX.git\n\n' | bin/git-credential-dq --to http://127.0.0.1:1 get 2> err; then exit 1; fi
+          grep -q '^git-credential-dq: the node minted no credential for teranos/QNTX: ' err
