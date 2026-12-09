@@ -107,10 +107,17 @@ extern (C) size_t take(char* p, size_t size, size_t n, void*)
     return more;
 }
 
+/// 「[Fable 5.2] The most of a card dqurl keeps: the cards seen are under 8 KiB.」
+enum mostCard = 1 << 20;
+
 extern (C) size_t keep(char* p, size_t size, size_t n, void* into)
 {
     const more = size * n;
-    *cast(char[]*) into ~= p[0 .. more];
+    auto kept = cast(char[]*) into;
+    // 「[Fable 5.2] Answering less than it was given ends the transfer (CURLE_WRITE_ERROR).」
+    if (kept.length + more > mostCard)
+        return 0;
+    *kept ~= p[0 .. more];
     return more;
 }
 
@@ -143,6 +150,12 @@ bool ask(string url, out dq.card.Said said, out string why)
     curl_easy_setopt(h, WRITEFUNCTION, &keep);
     curl_easy_setopt(h, WRITEDATA, &answer);
     const went = curl_easy_perform(h);
+    enum writeError = 23;
+    if (went == writeError)
+    {
+        why = text(card, ": it is more than ", mostCard, " bytes, and no card is");
+        return false;
+    }
     if (went != 0)
     {
         why = text(card, ": ", curl_easy_strerror(went).fromStringz);

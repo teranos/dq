@@ -93,6 +93,16 @@ unittest
 
     assert(!read(`[]`, from, said, why));
     assert(why.code.reason == cardNotJson.reason, why.why);
+
+    // 「[Fable 5.2] What JCS has no form for is no card: a number no double holds, a number JSON」
+    // 「[Fable 5.2] does not write, a key written twice.」
+    foreach (bad; [`{"a":1e309}`, `{"a":1e+}`, `{"a":01}`, `{"a":-}`, `{"a":1.}`, `{"a":1,"a":2}`])
+    {
+        assert(!read(bad, from, said, why), bad);
+        assert(why.code.reason == cardNotJson.reason, why.why);
+        assert(canonical(bad) is null, bad);
+    }
+    assert(canonical(`{"b":[1.0,-0,2E2],"a":"x"}`) == `{"a":"x","b":[1,0,200]}`);
 }
 
 /// 「[Fable 5.2] The numbers of RFC 8785's own table, and of ECMAScript's edges.」
@@ -129,6 +139,9 @@ unittest
     assert(!keyOfDid("did:web:n.example", back));
     assert(!keyOfDid("did:key:z6Mk", back));
     assert(!keyOfDid("did:key:z0OIl", back));
+    // 「[Fable 5.2] The same key with a zero byte written before it is another text, and no key.」
+    const did = didOf(buf, key);
+    assert(!keyOfDid(did[0 .. 9] ~ "1" ~ did[9 .. $], back));
 }
 
 /// 「[Fable 5.2] A card is asked for under the node's address, whatever path was asked of it.」
