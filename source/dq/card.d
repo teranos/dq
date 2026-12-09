@@ -66,8 +66,15 @@ bool read(const(char)[] card, const(char)[] from, out Said said, ref SacredError
     if (j.kind != Kind.object)
         return not(why, cardNotJson, from, notRead, "it is not a JSON object");
 
+    // "A node's name is tied to it's identity"
+    // 「[Fable 5.2] A node's card names its key, and the signature looked for is that key's: a card」
+    // 「[Fable 5.2] may hold more than one.」
+    auto node = extension(j, nodeExtension);
+    const named = node is null ? null : text(field(*node, "did"));
+    if (node !is null && named.length == 0)
+        return not(why, cardSaysNoNode, from, notRead, "it names no key");
     string signer;
-    if (!signedBy(j, from, signer, why))
+    if (!signedBy(j, from, named, signer, why))
         return false;
 
     Said s;
@@ -76,14 +83,8 @@ bool read(const(char)[] card, const(char)[] from, out Said said, ref SacredError
     if (s.name.length == 0)
         return not(why, cardSaysNoNode, from, notRead, "it says no name");
 
-    if (auto node = extension(j, nodeExtension))
-    {
-        const named = text(field(*node, "did"));
-        if (named != signer)
-            return not(why, cardNotSigned, from, notRead,
-                    "it names the key " ~ named ~ ", and is signed by " ~ signer);
+    if (node !is null)
         s.origin = text(field(*node, "origin"));
-    }
     else if (auto front = extension(j, frontExtension))
     {
         // 「[Fable 5.2] laye's card has no field for its own origin: it is where its interfaces are.」
@@ -110,6 +111,9 @@ bool keyOfDid(const(char)[] did, ref ubyte[32] key)
     enum prefix = "did:key:z";
     enum b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     if (did.length <= prefix.length || did[0 .. prefix.length] != prefix)
+        return false;
+    // 「[Fable 5.2] A leading 1 is a zero byte before the key's own, which no did:key of this kind has.」
+    if (did[prefix.length] == '1')
         return false;
     ubyte[34] raw;
     foreach (c; did[prefix.length .. $])
@@ -259,8 +263,9 @@ string number(double x)
 
 private:
 
-/// 「[Fable 5.2] The key that signed card, when one of its signatures is that key's.」
-bool signedBy(Value card, const(char)[] from, out string signer, ref SacredError why)
+/// 「[Fable 5.2] The key that signed card, when one of its signatures is that key's: the key」
+/// 「[Fable 5.2] named, when one is.」
+bool signedBy(Value card, const(char)[] from, string named, out string signer, ref SacredError why)
 {
     import std.base64 : Base64URLNoPadding;
 
@@ -284,7 +289,9 @@ bool signedBy(Value card, const(char)[] from, out string signer, ref SacredError
         }
         catch (Exception)
             continue;
-        if (text(field(header, "alg")) != "EdDSA" || raw.length != 64)
+        // 「[Fable 5.2] A header that asks for something to be understood (RFC 7515 crit) asks it of」
+        // 「[Fable 5.2] a reader that understands none.」
+        if (text(field(header, "alg")) != "EdDSA" || raw.length != 64 || field(header, "crit") !is null)
             continue;
         const kid = text(field(header, "kid"));
         size_t end;
@@ -295,12 +302,17 @@ bool signedBy(Value card, const(char)[] from, out string signer, ref SacredError
         if (!keyOfDid(did, key))
             continue;
         const over = protected_ ~ "." ~ payload;
-        if (crypto_sign_verify_detached(raw.ptr, cast(const(ubyte)*) over.ptr, over.length, key.ptr) == 0)
+        if (crypto_sign_verify_detached(raw.ptr, cast(const(ubyte)*) over.ptr, over.length, key.ptr) != 0)
+        {
+            said = "its signature is not " ~ did ~ "'s";
+            continue;
+        }
+        if (named.length == 0 || named == did)
         {
             signer = did;
             return true;
         }
-        said = "its signature is not " ~ did ~ "'s";
+        said = "it names the key " ~ named ~ ", and is signed by " ~ did;
     }
     return not(why, cardNotSigned, from, notRead, said);
 }
@@ -326,9 +338,8 @@ Value* extension(Value card, string uri)
 Value* field(Value v, string key)
 {
     if (v.kind == Kind.object)
-        foreach (i, held; v.keys)
-            if (held == key)
-                return &v.items[i];
+        if (auto i = key in v.at)
+            return &v.items[*i];
     return null;
 }
 
@@ -356,6 +367,7 @@ struct Value
     string text; // 「[Fable 5.2] a string's text, or a number's digits」
     string[] keys; // 「[Fable 5.2] an object's, each beside its item」
     Value[] items;
+    size_t[string] at; // 「[Fable 5.2] where an object keeps each key」
 }
 
 Value parse(const(char)[] json)
@@ -420,19 +432,12 @@ struct Reader
                 space();
                 take(":");
                 auto item = value(depth + 1);
-                // 「[Fable 5.2] A key written twice holds what was written last, as Go reads it.」
-                bool held;
-                foreach (i, k; v.keys)
-                    if (k == key)
-                    {
-                        v.items[i] = item;
-                        held = true;
-                    }
-                if (!held)
-                {
-                    v.keys ~= key;
-                    v.items ~= item;
-                }
+                // 「[Fable 5.2] JCS has no form for a key written twice (RFC 8785 3.1).」
+                if (key in v.at)
+                    throw new Exception("it holds the key " ~ key ~ " twice");
+                v.at[key] = v.keys.length;
+                v.keys ~= key;
+                v.items ~= item;
                 space();
                 if (next() == '}')
                 {
@@ -487,15 +492,50 @@ struct Reader
             take("null");
             return v;
         }
-        const from = at;
-        while (at < s.length && (s[at] >= '0' && s[at] <= '9' || s[at] == '-' || s[at] == '+'
-                || s[at] == '.' || s[at] == 'e' || s[at] == 'E'))
-            at++;
-        if (at == from || !(c == '-' || c >= '0' && c <= '9'))
-            throw new Exception("it is not JSON");
         v.kind = Kind.number;
-        v.text = s[from .. at].idup;
+        v.text = numeral();
         return v;
+    }
+
+    /// 「[Fable 5.2] A number as JSON writes one (RFC 8259 6), and one a double holds.」
+    string numeral()
+    {
+        import core.stdc.stdlib : strtod;
+        import std.string : toStringz;
+
+        const from = at;
+        size_t digits()
+        {
+            const start = at;
+            while (at < s.length && s[at] >= '0' && s[at] <= '9')
+                at++;
+            return at - start;
+        }
+
+        if (at < s.length && s[at] == '-')
+            at++;
+        const whole = at;
+        if (digits() == 0 || (s[whole] == '0' && at - whole > 1))
+            throw new Exception("it is not JSON");
+        if (at < s.length && s[at] == '.')
+        {
+            at++;
+            if (digits() == 0)
+                throw new Exception("it is not JSON");
+        }
+        if (at < s.length && (s[at] == 'e' || s[at] == 'E'))
+        {
+            at++;
+            if (at < s.length && (s[at] == '+' || s[at] == '-'))
+                at++;
+            if (digits() == 0)
+                throw new Exception("it is not JSON");
+        }
+        const token = s[from .. at].idup;
+        const x = strtod(token.toStringz, null);
+        if (x != x || x - x != 0)
+            throw new Exception("it holds the number " ~ token ~ ", which is none a card can sign");
+        return token;
     }
 
     uint unit()
