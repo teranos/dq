@@ -1,9 +1,14 @@
 /// 「[Opus 5.5] dqurl URL: one request to URL, signed by ~/.qntx/key, sent, and the node's answer printed.」
+///
+/// "i mean like, what the node names itself right?"
+/// 「[Fable 5.2] The request is signed for the origin the receiver's card says (QNTX ADR-061),」
+/// 「[Fable 5.2] never for the address it was typed with.」
 module main;
 
 import core.stdc.config : c_long;
 import std.stdio : stderr, stdout;
 import std.string : toStringz;
+static import dq.card;
 import dq.sign;
 import sacred_error : SacredError;
 
@@ -35,6 +40,7 @@ enum
     WRITEFUNCTION = 20_011,
     WRITEDATA = 10_001,
     CONNECTTIMEOUT = 78,
+    TIMEOUT = 13,
     NOSIGNAL = 99,
     RESPONSE_CODE = 0x200002,
 }
@@ -101,6 +107,77 @@ extern (C) size_t take(char* p, size_t size, size_t n, void*)
     return more;
 }
 
+/// 「[Fable 5.2] The most of a card dqurl keeps: the cards seen are under 8 KiB.」
+enum mostCard = 1 << 20;
+
+extern (C) size_t keep(char* p, size_t size, size_t n, void* into)
+{
+    const more = size * n;
+    auto kept = cast(char[]*) into;
+    // 「[Fable 5.2] Answering less than it was given ends the transfer (CURLE_WRITE_ERROR).」
+    if (kept.length + more > mostCard)
+        return 0;
+    *kept ~= p[0 .. more];
+    return more;
+}
+
+/// 「[Fable 5.2] What the node at url says of itself on its card: asked of it with no signature,」
+/// 「[Fable 5.2] and read only when the card is signed by its own key. Null, with why, otherwise.」
+bool ask(string url, out dq.card.Said said, out string why)
+{
+    import std.conv : text;
+    import std.string : fromStringz;
+
+    const card = dq.card.cardOf(url);
+    if (card is null)
+    {
+        why = text(url, ": it is not http://host or https://host");
+        return false;
+    }
+    auto h = curl_easy_init();
+    if (h is null)
+    {
+        why = "curl did not start";
+        return false;
+    }
+    scope (exit)
+        curl_easy_cleanup(h);
+    char[] answer;
+    curl_easy_setopt(h, URL, card.toStringz);
+    curl_easy_setopt(h, CONNECTTIMEOUT, cast(c_long) 10);
+    curl_easy_setopt(h, TIMEOUT, cast(c_long) 20);
+    curl_easy_setopt(h, NOSIGNAL, cast(c_long) 1);
+    curl_easy_setopt(h, WRITEFUNCTION, &keep);
+    curl_easy_setopt(h, WRITEDATA, &answer);
+    const went = curl_easy_perform(h);
+    enum writeError = 23;
+    if (went == writeError)
+    {
+        why = text(card, ": it is more than ", mostCard, " bytes, and no card is");
+        return false;
+    }
+    if (went != 0)
+    {
+        why = text(card, ": ", curl_easy_strerror(went).fromStringz);
+        return false;
+    }
+    c_long status;
+    curl_easy_getinfo(h, RESPONSE_CODE, &status);
+    if (status != 200)
+    {
+        why = text(card, " answered ", status);
+        return false;
+    }
+    SacredError error;
+    scope (exit)
+        error.release();
+    if (dq.card.read(answer, card, said, error))
+        return true;
+    why = error.made ? text(error.context.surface, ": ", error.title, ": ", error.why)
+        : "the card was not read, and there was no memory to say why";
+    return false;
+}
+
 int main(string[] args)
 {
     Asked a;
@@ -108,6 +185,19 @@ int main(string[] args)
     {
         stderr.writeln(usage);
         return 2;
+    }
+
+    if (curl_global_init(3) != 0)
+    {
+        stderr.writeln("dqurl: curl did not start");
+        return 1;
+    }
+    dq.card.Said said;
+    string unsaid;
+    if (!ask(a.url, said, unsaid))
+    {
+        stderr.writeln("dqurl: ", unsaid);
+        return 1;
     }
 
     char[4096] path;
@@ -118,7 +208,7 @@ int main(string[] args)
     scope (exit)
         why.release();
     if (!defaultKeyPath(path[], why) || !readKey(path.ptr, key, why)
-            || !authorization(buf[], a.url, "dqurl", key, value, why))
+            || !authorization(buf[], said.origin, "dqurl", key, value, why))
     {
         if (!why.made)
             stderr.writeln("dqurl: it was not signed, and there was no memory to say why");
@@ -127,11 +217,6 @@ int main(string[] args)
         return 1;
     }
 
-    if (curl_global_init(3) != 0)
-    {
-        stderr.writeln("dqurl: curl did not start");
-        return 1;
-    }
     auto h = curl_easy_init();
     if (h is null)
     {
