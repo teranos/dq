@@ -52,6 +52,9 @@
             ],
             "dflags": [
                 "-main"
+            ],
+            "stringImportPaths": [
+                "source/dq/testdata"
             ]
         }
     ],
