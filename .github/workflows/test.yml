@@ -41,3 +41,9 @@ jobs:
           chmod 600 $HOME/.qntx/key
           if bin/dqurl http://127.0.0.1:1/am/version 2> err; then exit 1; fi
           grep -q '^dqurl: http://127.0.0.1:1/.well-known/agent-card.json: ' err
+          if bin/dqurl K /am/version 2> err; then exit 1; fi
+          grep -q "^dqurl: K is a name, and ground's nodes.pbt names no node to ask: " err
+          mkdir -p $HOME/.local/share/ground
+          printf 'qntx {\n  url: "http://127.0.0.1:1"\n}\n' > $HOME/.local/share/ground/nodes.pbt
+          if bin/dqurl K /am/version 2> err; then exit 1; fi
+          grep -q '^dqurl: http://127.0.0.1:1/.well-known/agent-card.json: ' err

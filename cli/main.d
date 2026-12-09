@@ -12,7 +12,8 @@ static import dq.card;
 import dq.sign;
 import sacred_error : SacredError;
 
-enum usage = "usage: dqurl URL [-X METHOD] [-d BODY] [-H 'Name: value']...";
+enum usage = "usage: dqurl URL [-X METHOD] [-d BODY] [-H 'Name: value']...\n"
+    ~ "       dqurl NODE /PATH [-X METHOD] [-d BODY] [-H 'Name: value']...";
 
 extern (C) nothrow @nogc
 {
@@ -48,6 +49,9 @@ enum
 /// 「[Opus 5.5] What was asked for on the command line.」
 struct Asked
 {
+    /// "A caller calls a node what the node's card says"
+    /// 「[Fable 5.2] A node asked by its name, and the path asked of it, in place of url.」
+    string node, path;
     string url, method, body_;
     string[] headers;
     bool hasBody;
@@ -74,12 +78,104 @@ bool read(string[] args, ref Asked a)
             else
                 a.headers ~= value;
         }
-        else if (a.url.length || (arg.length && arg[0] == '-'))
+        else if (arg.length == 0 || arg[0] == '-' || a.url.length || a.path.length)
             return false;
-        else
+        else if (a.node.length)
+        {
+            if (arg[0] != '/')
+                return false;
+            a.path = arg;
+        }
+        else if (dq.sign.originOf(arg).length)
             a.url = arg;
+        else if (isName(arg))
+            a.node = arg;
+        else
+            return false;
     }
-    return a.url.length > 0;
+    return a.url.length > 0 || a.path.length > 0;
+}
+
+/// 「[Fable 5.2] Whether s can be a node's name on the command line: it goes into a path as it is.」
+bool isName(string s)
+{
+    foreach (c; s)
+        if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-'))
+            return false;
+    return s.length > 0;
+}
+
+/// "ground's nodes.pbt"
+/// 「[Fable 5.2] Where ground keeps the nodes it speaks to (Ground-Code source/nodeconfig.d).」
+enum nodesFile = "/.local/share/ground/nodes.pbt";
+
+/// 「[Fable 5.2] The first node text names: its gateway, or its url when it names no gateway.」
+/// 「[Fable 5.2] Null, with why, when text names none.」
+string firstNode(const(char)[] text, out string why)
+{
+    import std.conv : to;
+    import std.string : indexOf, lineSplitter, strip;
+
+    bool inBlock;
+    string url, gateway;
+    size_t line;
+    foreach (raw; text.lineSplitter)
+    {
+        line++;
+        const l = raw.strip;
+        if (l.length == 0 || l[0] == '#')
+            continue;
+        if (!inBlock)
+        {
+            if (l != "qntx {")
+            {
+                why = "line " ~ line.to!string ~ ": only qntx blocks name nodes here";
+                return null;
+            }
+            inBlock = true;
+            continue;
+        }
+        if (l == "}")
+        {
+            if (gateway.length || url.length)
+                return gateway.length ? gateway : url;
+            why = "line " ~ line.to!string ~ ": the qntx block names no url";
+            return null;
+        }
+        const colon = l.indexOf(':');
+        const key = colon < 0 ? l : l[0 .. colon].strip;
+        const value = colon < 0 ? null : l[colon + 1 .. $].strip;
+        if (value.length < 2 || value[0] != '"' || value[$ - 1] != '"')
+        {
+            why = "line " ~ line.to!string ~ ": " ~ key.idup ~ " is not a quoted value";
+            return null;
+        }
+        if (key == "url")
+            url = value[1 .. $ - 1].idup;
+        else if (key == "gateway")
+            gateway = value[1 .. $ - 1].idup;
+    }
+    why = inBlock ? "its qntx block is not closed" : "it names no node";
+    return null;
+}
+
+unittest
+{
+    string why;
+    assert(firstNode("# a\nqntx {\n  url: \"http://a.example:8770\"\n  model: \"m\"\n}\n", why) == "http://a.example:8770");
+    assert(firstNode("qntx {\n url: \"http://a.example\"\n gateway: \"https://g.example\"\n}\nqntx {\n url: \"http://b.example\"\n}", why)
+            == "https://g.example");
+    assert(firstNode("", why) is null && why == "it names no node");
+    assert(firstNode("qntx {\n url: \"http://a.example\"\n", why) is null && why == "its qntx block is not closed");
+    assert(firstNode("scope {\n}", why) is null && why == "line 1: only qntx blocks name nodes here");
+    assert(firstNode("qntx {\n url: http://a.example\n}", why) is null && why == "line 2: url is not a quoted value");
+    assert(firstNode("qntx {\n model: \"m\"\n}", why) is null && why == "line 3: the qntx block names no url");
+}
+
+unittest
+{
+    assert(isName("K") && isName("f42d") && isName("node-1.a_b"));
+    assert(!isName("") && !isName("a/b") && !isName("a b") && !isName("a?b"));
 }
 
 /// 「[Opus 5.5] Whether a header names the body's type. A header's name is read without case.」
@@ -122,11 +218,10 @@ extern (C) size_t keep(char* p, size_t size, size_t n, void* into)
 }
 
 /// 「[Fable 5.2] What the node at url says of itself on its card: asked of it with no signature,」
-/// 「[Fable 5.2] and read only when the card is signed by its own key. Null, with why, otherwise.」
+/// 「[Fable 5.2] and read only when the card is signed by its own key. False, with why, otherwise.」
 bool ask(string url, out dq.card.Said said, out string why)
 {
     import std.conv : text;
-    import std.string : fromStringz;
 
     const card = dq.card.cardOf(url);
     if (card is null)
@@ -134,6 +229,15 @@ bool ask(string url, out dq.card.Said said, out string why)
         why = text(url, ": it is not http://host or https://host");
         return false;
     }
+    return cardAt(card, null, said, why);
+}
+
+/// 「[Fable 5.2] The card at card, asked with authorization when one is given.」
+bool cardAt(string card, const(char)[] authorization, out dq.card.Said said, out string why)
+{
+    import std.conv : text;
+    import std.string : fromStringz;
+
     auto h = curl_easy_init();
     if (h is null)
     {
@@ -142,6 +246,14 @@ bool ask(string url, out dq.card.Said said, out string why)
     }
     scope (exit)
         curl_easy_cleanup(h);
+    void* headers;
+    scope (exit)
+        curl_slist_free_all(headers);
+    if (authorization.length)
+    {
+        headers = curl_slist_append(headers, ("Authorization: " ~ authorization).toStringz);
+        curl_easy_setopt(h, HTTPHEADER, headers);
+    }
     char[] answer;
     curl_easy_setopt(h, URL, card.toStringz);
     curl_easy_setopt(h, CONNECTTIMEOUT, cast(c_long) 10);
@@ -165,7 +277,7 @@ bool ask(string url, out dq.card.Said said, out string why)
     curl_easy_getinfo(h, RESPONSE_CODE, &status);
     if (status != 200)
     {
-        why = text(card, " answered ", status);
+        why = text(card, " answered ", status, answer.length ? ": " : "", answer.length > 300 ? answer[0 .. 300] : answer);
         return false;
     }
     SacredError error;
@@ -192,14 +304,6 @@ int main(string[] args)
         stderr.writeln("dqurl: curl did not start");
         return 1;
     }
-    dq.card.Said said;
-    string unsaid;
-    if (!ask(a.url, said, unsaid))
-    {
-        stderr.writeln("dqurl: ", unsaid);
-        return 1;
-    }
-
     char[4096] path;
     Key key;
     char[2048] buf;
@@ -207,8 +311,7 @@ int main(string[] args)
     SacredError why;
     scope (exit)
         why.release();
-    if (!defaultKeyPath(path[], why) || !readKey(path.ptr, key, why)
-            || !authorization(buf[], said.origin, "dqurl", key, value, why))
+    int unsigned()
     {
         if (!why.made)
             stderr.writeln("dqurl: it was not signed, and there was no memory to say why");
@@ -216,6 +319,79 @@ int main(string[] args)
             stderr.writeln("dqurl: ", why.context.surface, ": ", why.title, ": ", why.why);
         return 1;
     }
+
+    if (!defaultKeyPath(path[], why) || !readKey(path.ptr, key, why))
+        return unsigned();
+
+    // "ground's nodes.pbt"
+    // 「[Fable 5.2] A node asked by name is found from the first node ground's nodes.pbt names:」
+    // 「[Fable 5.2] that node itself, the node behind it, or one it carries a request to.」
+    string first;
+    if (a.node.length)
+    {
+        import std.file : readText;
+        import std.process : environment;
+
+        const nodes = environment.get("HOME", "") ~ nodesFile;
+        string unread;
+        try
+        {
+            first = firstNode(readText(nodes), unread);
+            if (first is null)
+                unread = nodes ~ ": " ~ unread;
+        }
+        catch (Exception e)
+            unread = e.msg;
+        if (first is null)
+        {
+            stderr.writeln("dqurl: ", a.node, " is a name, and ground's nodes.pbt names no node to ask: ", unread);
+            return 1;
+        }
+        if (originOf(first).length == 0)
+        {
+            stderr.writeln("dqurl: ", nodes, ": ", first, " is not http://host or https://host");
+            return 1;
+        }
+        first = originOf(first).idup;
+    }
+
+    dq.card.Said said;
+    string unsaid;
+    if (!ask(a.node.length ? first : a.url, said, unsaid))
+    {
+        stderr.writeln("dqurl: ", unsaid);
+        return 1;
+    }
+    if (a.node.length)
+    {
+        if (a.node == said.name || a.node == said.behind.name)
+            a.url = first ~ a.path;
+        else
+        {
+            // "A node's name is tied to it's identity"
+            // 「[Fable 5.2] What first calls a node is believed only when that node's own card,」
+            // 「[Fable 5.2] signed by its own key, says the same name.」
+            const through = first ~ "/n/" ~ a.node;
+            if (!authorization(buf[], said.origin, "dqurl", key, value, why))
+                return unsigned();
+            dq.card.Said peer;
+            if (!cardAt(through ~ dq.card.path, value, peer, unsaid))
+            {
+                stderr.writeln("dqurl: ", a.node, " was not found through ", said.behind.name.length
+                        ? said.behind.name : said.name, ": ", unsaid);
+                return 1;
+            }
+            if (peer.name != a.node)
+            {
+                stderr.writeln("dqurl: ", through, " is called ", peer.name, " by its own card, not ", a.node);
+                return 1;
+            }
+            a.url = through ~ a.path;
+        }
+    }
+
+    if (!authorization(buf[], said.origin, "dqurl", key, value, why))
+        return unsigned();
 
     auto h = curl_easy_init();
     if (h is null)
@@ -294,4 +470,16 @@ unittest
     assert(!read(["https://n.example/x", "https://n.example/y"], a), "two URLs");
     a = Asked.init;
     assert(!read(["--json", "https://n.example/x"], a), "an option dqurl does not have");
+    a = Asked.init;
+    assert(read(["K", "/am/version", "-X", "HEAD"], a) && a.node == "K" && a.path == "/am/version" && a.url is null);
+    a = Asked.init;
+    assert(!read(["K"], a), "a name with no path");
+    a = Asked.init;
+    assert(!read(["K", "am/version"], a), "a path with no slash");
+    a = Asked.init;
+    assert(!read(["K", "/a", "/b"], a), "two paths");
+    a = Asked.init;
+    assert(!read(["https://n.example/x", "/a"], a), "a URL and a path");
+    a = Asked.init;
+    assert(!read(["a/b", "/a"], a), "a name that is none");
 }
