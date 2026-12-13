@@ -31,10 +31,32 @@
                 "source"
             ],
             "excludedSourceFiles": [
-                "source/dq/*_test.d"
+                "source/dq/*_test.d",
+                "cli/dq.d"
             ],
             "mainSourceFile": "cli/main.d",
             "targetName": "dqurl",
+            "libs": [
+                "curl"
+            ]
+        },
+        {
+            "name": "dq",
+            "targetType": "executable",
+            "targetPath": "bin",
+            "sourcePaths": [
+                "source",
+                "cli"
+            ],
+            "importPaths": [
+                "source"
+            ],
+            "excludedSourceFiles": [
+                "source/dq/*_test.d",
+                "cli/main.d"
+            ],
+            "mainSourceFile": "cli/dq.d",
+            "targetName": "dq",
             "libs": [
                 "curl"
             ]
