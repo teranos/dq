@@ -47,3 +47,27 @@ jobs:
           printf 'qntx {\n  url: "http://127.0.0.1:1"\n}\n' > $HOME/.local/share/ground/nodes.pbt
           if bin/dqurl K /am/version 2> err; then exit 1; fi
           grep -q '^dqurl: http://127.0.0.1:1/.well-known/agent-card.json: ' err
+      - name: dq's own tests
+        run: |
+          nix develop --command dub build -c dq --build=unittest
+          bin/dq
+      - name: dq asks a node for a deploy, and says why one was not asked
+        run: |
+          nix develop --command dub build -c dq
+          status=0
+          bin/dq || status=$?
+          test "$status" -eq 2
+          export HOME=$(mktemp -d)
+          mkdir -m 700 $HOME/.qntx
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > $HOME/.qntx/key
+          chmod 600 $HOME/.qntx/key
+          if bin/dq T teranos/QNTX 1 2> err; then exit 1; fi
+          grep -q "^dq: no node to ask: ground's nodes.pbt names none (" err
+          status=0
+          bin/dq T teranos/QNTX 1 --via http://127.0.0.1:1 2> err || status=$?
+          test "$status" -eq 1
+          grep -q '^dq: http://127.0.0.1:1/.well-known/agent-card.json: ' err
+          mkdir -p $HOME/.local/share/ground
+          printf 'qntx {\n  url: "http://127.0.0.1:1"\n}\n' > $HOME/.local/share/ground/nodes.pbt
+          if bin/dq T teranos/QNTX 1 2> err; then exit 1; fi
+          grep -q '^dq: http://127.0.0.1:1/.well-known/agent-card.json: ' err
