@@ -14,7 +14,12 @@ apk add --no-cache git gcc musl-dev pkgconf ldc ldc-static dub \
 # 「[Opus 5.5] libcurl's static archive asks for what it was built with; pkg-config names them.」
 libs=$(pkg-config --static --libs libcurl libsodium)
 group="-L--start-group"
-for l in $libs; do group="$group -L$l"; done
+# 「[Opus 5.5] Only its -l and -L words go to the linker: -pthread is the compiler's, and ld refused it.」
+for l in $libs; do
+  case "$l" in
+    -l*|-L*) group="$group -L$l" ;;
+  esac
+done
 group="$group -L--end-group"
 
 out=dq-x86_64-linux
