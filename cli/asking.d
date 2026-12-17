@@ -44,6 +44,7 @@ enum
     CONNECTTIMEOUT = 78,
     TIMEOUT = 13,
     NOSIGNAL = 99,
+    CAINFO = 10_065,
     RESPONSE_CODE = 0x200002,
 }
 
@@ -179,6 +180,60 @@ unittest
     assert(!isName("") && !isName("a/b") && !isName("a b") && !isName("a?b"));
 }
 
+// "ground and dqurl aren't on T. but you can get them there?"
+// 「[Opus 5.5] T is NixOS: its bundle is at /etc/ssl/certs/ca-certificates.crt, and libcurl built」
+// 「[Opus 5.5] on Alpine asks for /etc/ssl/cert.pem. SSL_CERT_FILE first, then the first that stands.」
+unittest
+{
+    import std.file : tempDir, write, remove, exists;
+    import std.path : buildPath;
+
+    auto a = buildPath(tempDir, "dq-certs-a.pem");
+    auto b = buildPath(tempDir, "dq-certs-b.pem");
+    auto none = buildPath(tempDir, "dq-certs-none.pem");
+    write(a, "a");
+    write(b, "b");
+    scope (exit)
+    {
+        remove(a);
+        remove(b);
+    }
+    assert(!exists(none));
+    assert(certificatesAt("", [none, b, a]) == b);
+    assert(certificatesAt(a, [b]) == a);
+    assert(certificatesAt(none, [b]) == b);
+    assert(certificatesAt("", [none]) is null);
+}
+
+/// 「[Opus 5.5] Where systems keep their bundle of trusted certificates: Alpine's and macOS's, Debian's」
+/// 「[Opus 5.5] and NixOS's, Fedora's.」
+enum bundles = ["/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"];
+
+/// 「[Opus 5.5] The bundle curl is given: named, when the file it names stands, or the first of」
+/// 「[Opus 5.5] candidates that stands. Null when none does, and curl looks where it was built to.」
+string certificatesAt(string named, const string[] candidates)
+{
+    import std.file : exists, isFile;
+
+    bool stands(string path) { return path.length > 0 && exists(path) && isFile(path); }
+    if (stands(named))
+        return named;
+    foreach (c; candidates)
+        if (stands(c))
+            return c;
+    return null;
+}
+
+/// 「[Opus 5.5] curl of h trusts the bundle this machine keeps.」
+void trustHere(Handle h)
+{
+    import std.process : environment;
+
+    auto at = certificatesAt(environment.get("SSL_CERT_FILE", ""), bundles);
+    if (at !is null)
+        curl_easy_setopt(h, CAINFO, at.toStringz);
+}
+
 /// 「[Opus 5.5] Whether a header names the body's type. A header's name is read without case.」
 bool namesType(string header)
 {
@@ -266,6 +321,7 @@ bool cardAt(string card, const(char)[] authorization, out dq.card.Said said, out
     curl_easy_setopt(h, CONNECTTIMEOUT, cast(c_long) 10);
     curl_easy_setopt(h, TIMEOUT, cast(c_long) 20);
     curl_easy_setopt(h, NOSIGNAL, cast(c_long) 1);
+    trustHere(h);
     curl_easy_setopt(h, WRITEFUNCTION, &keep);
     curl_easy_setopt(h, WRITEDATA, &answer);
     const went = curl_easy_perform(h);
@@ -432,6 +488,7 @@ int send(Asked a, string who, out c_long status)
     curl_easy_setopt(h, HTTPHEADER, headers);
     curl_easy_setopt(h, CONNECTTIMEOUT, cast(c_long) 10);
     curl_easy_setopt(h, NOSIGNAL, cast(c_long) 1);
+    trustHere(h);
     curl_easy_setopt(h, WRITEFUNCTION, &take);
     if (a.hasBody)
     {
