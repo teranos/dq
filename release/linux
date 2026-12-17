@@ -1,0 +1,45 @@
+#!/bin/sh
+# "if they dont offer it, make them offer it, it's that simple."
+# 「[Opus 5.5] dq and dqurl for x86_64 Linux, each static, built in Alpine against musl, as」
+# 「[Opus 5.5] Ground-Institute/Ground-Code release/linux builds ground: neither asks a dynamic」
+# 「[Opus 5.5] loader or names /nix/store, so they start on any x86_64 Linux. Run in alpine:3.22,」
+# 「[Opus 5.5] from the tree:  release/linux   writes dq-x86_64-linux/dq and dq-x86_64-linux/dqurl」
+set -eu
+
+apk add --no-cache git gcc musl-dev pkgconf ldc ldc-static dub \
+  curl-dev curl-static openssl-dev openssl-libs-static nghttp2-static nghttp3-static ngtcp2-static \
+  zlib-static zstd-static brotli-static xz-static libpsl-static libidn2-static libunistring-static \
+  libsodium-dev libsodium-static >/dev/null
+
+# 「[Opus 5.5] libcurl's static archive asks for what it was built with; pkg-config names them.」
+libs=$(pkg-config --static --libs libcurl libsodium)
+group="-L--start-group"
+# 「[Opus 5.5] Only its -l and -L words go to the linker: -pthread is the compiler's, and ld refused it.」
+for l in $libs; do
+  case "$l" in
+    -l*|-L*) group="$group -L$l" ;;
+  esac
+done
+group="$group -L--end-group"
+
+out=dq-x86_64-linux
+mkdir -p "$out"
+for config in cli dq; do
+  DFLAGS="-O -release -static $group" dub build --config="$config" --compiler=ldc2 --build=plain --force
+done
+cp bin/dqurl bin/dq "$out/"
+strip "$out/dqurl" "$out/dq"
+
+# 「[Opus 5.5] A file in a release is not a release: one that asks a loader, or names the store, fails here.」
+for b in dq dqurl; do
+  if readelf -l "$out/$b" | grep -q 'Requesting program interpreter'; then
+    echo "$b asks a dynamic loader:" >&2
+    readelf -l "$out/$b" | grep 'program interpreter' >&2
+    exit 1
+  fi
+  if grep -q -a '/nix/store/' "$out/$b"; then
+    echo "$b names /nix/store" >&2
+    exit 1
+  fi
+done
+ls -l "$out"

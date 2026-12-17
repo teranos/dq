@@ -1,0 +1,100 @@
+{
+  "concurrency": {
+    "cancel-in-progress": false,
+    "group": "built-${{ github.event.pull_request.number || github.ref_name }}"
+  },
+  "jobs": {
+    "offered": {
+      "env": {
+        "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}",
+        "GH_REPO": "${{ github.repository }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "RELEASE": "built-${{ github.ref_name }}"
+      },
+      "if": "github.event_name == 'push'",
+      "name": "on the release a machine asks, and head names it",
+      "needs": [
+        "starts"
+      ],
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "name": "dq-tree"
+          }
+        },
+        {
+          "run": "if ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"dq and dqurl for x86_64 Linux as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq.\" || gh release view \"$RELEASE\" > /dev/null\nfi\ngh release upload \"$RELEASE\" \"dq-x86_64-linux-$COMMIT.tar.gz\" --clobber\nprintf '%s\\n' \"$COMMIT\" > head\ngh release upload \"$RELEASE\" head --clobber\ngh release view \"$RELEASE\" --json assets --jq '.assets | map(select(.name != \"head\")) | sort_by(.createdAt) | reverse | .[10:] | .[].name' |\n  while read -r old; do gh release delete-asset \"$RELEASE\" \"$old\" --yes; done\n"
+        }
+      ]
+    },
+    "starts": {
+      "container": "debian:12",
+      "env": {
+        "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}"
+      },
+      "name": "it starts from the tree, opened where nothing was built",
+      "needs": [
+        "tree"
+      ],
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "name": "dq-tree"
+          }
+        },
+        {
+          "run": "mkdir opened\ntar -xzf \"dq-x86_64-linux-$COMMIT.tar.gz\" -C opened\ntest \"$(cat opened/commit)\" = \"$COMMIT\"\ntest ! -e /nix\nfor b in dq dqurl; do\n  set +e\n  said=$(opened/bin/$b 2>&1)\n  ended=$?\n  set -e\n  echo \"$b ended $ended: $said\"\n  [ \"$ended\" = 2 ] && printf '%s' \"$said\" | grep -q '^usage:' || { echo \"$b did not start and say its usage\"; exit 1; }\ndone\n"
+        }
+      ]
+    },
+    "tree": {
+      "container": "alpine:3.22",
+      "env": {
+        "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}"
+      },
+      "name": "dq, as a tree a machine is put",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "run": "apk add --no-cache git tar"
+        },
+        {
+          "uses": "actions/checkout@v6"
+        },
+        {
+          "name": "dq and dqurl, static, in Alpine",
+          "run": "sh release/linux"
+        },
+        {
+          "name": "The tree",
+          "run": "mkdir -p tree/bin\ncp dq-x86_64-linux/* tree/bin/\nprintf '%s\\n' \"$COMMIT\" > tree/commit\ntar -czf \"dq-x86_64-linux-$COMMIT.tar.gz\" -C tree .\nls -l \"dq-x86_64-linux-$COMMIT.tar.gz\"\n"
+        },
+        {
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "if-no-files-found": "error",
+            "name": "dq-tree",
+            "path": "dq-x86_64-linux-*.tar.gz"
+          }
+        }
+      ]
+    }
+  },
+  "name": "built",
+  "on": {
+    "pull_request": {},
+    "push": {
+      "branches": [
+        "main",
+        "*-stack"
+      ]
+    }
+  },
+  "permissions": {
+    "contents": "write"
+  }
+}
