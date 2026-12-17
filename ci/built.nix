@@ -1,7 +1,7 @@
-# The workflow that offers dq to be put on a machine. .github/workflows/built.yml is emitted
-# from this and is never edited by hand:
+# 「[Opus 5.5] The workflow that offers dq to be put on a machine. .github/workflows/built.yml is emitted」
+# 「[Opus 5.5] from this and is never edited by hand:」
 #
-#   nix eval --json --file ci/built.nix | jq . > .github/workflows/built.yml
+#   「[Opus 5.5] nix eval --json --file ci/built.nix | jq . > .github/workflows/built.yml」
 #
 # "if they dont offer it, make them offer it, it's that simple."
 # "but you can get them there?"
