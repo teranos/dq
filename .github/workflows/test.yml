@@ -47,6 +47,10 @@ jobs:
           printf 'qntx {\n  url: "http://127.0.0.1:1"\n}\n' > $HOME/.local/share/ground/nodes.pbt
           if bin/dqurl K /am/version 2> err; then exit 1; fi
           grep -q '^dqurl: http://127.0.0.1:1/.well-known/agent-card.json: ' err
+      - name: an agent asks as itself, anyone else as the machine
+        run: |
+          nix develop --command dub build -c cli
+          cli/who-asks
       - name: dq's own tests
         run: |
           nix develop --command dub build -c dq --build=unittest

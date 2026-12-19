@@ -1,4 +1,4 @@
-/// 「[Opus 5.5] dqurl URL: one request to URL, signed by ~/.qntx/key, sent, and the node's answer printed.」
+/// 「[Opus 5.5] dqurl URL: one request to URL, signed by the one who asks, sent, and the node's answer printed.」
 module main;
 
 import core.stdc.config : c_long;

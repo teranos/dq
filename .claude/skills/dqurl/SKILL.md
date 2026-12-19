@@ -1,6 +1,6 @@
 ---
 name: dqurl
-description: dqurl, requests to a QNTX node signed with ~/.qntx/key.
+description: dqurl, requests to a QNTX node signed as the one who asks, the session's own key or ~/.qntx/key.
 ---
 
 `dqurl NODE /PATH` signs one request to the node called NODE, sends it, and prints the node's answer.
