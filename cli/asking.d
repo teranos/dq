@@ -1,5 +1,5 @@
 /// 「[Opus 5.5] What dqurl and dq share: a node found by its name, its card read, and one」
-/// 「[Opus 5.5] request to it signed by ~/.qntx/key.」
+/// 「[Opus 5.5] request to it signed by the one who asks (keyOfAsker).」
 ///
 /// "i mean like, what the node names itself right?"
 /// 「[Fable 5.2] The request is signed for the origin the receiver's card says (QNTX ADR-061),」
@@ -379,6 +379,48 @@ string firstOrigin(out string why)
     return originOf(first).idup;
 }
 
+// "so each agent session should get it's own key an identity?"
+// "You are the true originator and owner of the act of request for permission happening."
+/// 「[Opus 5.5] Where the one who asks keeps their key: a session that keeps one of its own, as ground」
+/// 「[Opus 5.5] gives it with its name (Ground-Code source/naming.d), asks as itself. Anyone else asks with」
+/// 「[Opus 5.5] ~/.qntx/key. Signed by that one, what was approved went to the machine, and the agent」
+/// 「[Opus 5.5] that had asked heard nothing (2026-12-19).」
+string keyOfAsker(string home, string session)
+{
+    import std.algorithm : all;
+    import std.ascii : isAlphaNum;
+    import std.file : exists;
+    import std.path : buildPath;
+
+    // 「[Opus 5.5] An id is a file name of its own: ground keeps no key for another.」
+    if (home.length && session.length && session.all!(c => isAlphaNum(c) || c == '-' || c == '_'))
+    {
+        const own = buildPath(home, ".qntx", "sessions", session, "key");
+        if (exists(own))
+            return own;
+    }
+    return null;
+}
+
+unittest
+{
+    import std.file : mkdirRecurse, rmdirRecurse, tempDir, write;
+    import std.path : buildPath;
+
+    const home = buildPath(tempDir, "dq-asker");
+    const kept = buildPath(home, ".qntx", "sessions", "ses-1");
+    mkdirRecurse(kept);
+    scope (exit)
+        rmdirRecurse(home);
+    write(buildPath(kept, "key"), "");
+    write(buildPath(home, ".qntx", "key"), "");
+    assert(keyOfAsker(home, "ses-1") == buildPath(kept, "key"));
+    assert(keyOfAsker(home, "ses-2") is null, "a session that keeps no key");
+    assert(keyOfAsker(home, "") is null, "no session");
+    assert(keyOfAsker(home, "..") is null, "two dots as an id reach the machine's own key");
+    assert(keyOfAsker("", "ses-1") is null);
+}
+
 /// 「[Opus 5.5] a sent: signed, and what the node answered printed, or kept where kept points.」
 /// 「[Opus 5.5] status is what it answered with. 0 once the node answered under 400; 1, said on」
 /// 「[Opus 5.5] stderr as who, otherwise.」
@@ -405,7 +447,10 @@ int send(Asked a, string who, out c_long status)
         return 1;
     }
 
-    if (!defaultKeyPath(path[], why) || !readKey(path.ptr, key, why))
+    import std.process : environment;
+
+    const own = keyOfAsker(environment.get("HOME", ""), environment.get("CLAUDE_CODE_SESSION_ID", ""));
+    if (own is null ? !defaultKeyPath(path[], why) || !readKey(path.ptr, key, why) : !readKey(own.toStringz, key, why))
         return unsigned();
 
     // "ground's nodes.pbt"
