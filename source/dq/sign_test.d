@@ -260,3 +260,53 @@ unittest
     }
     why.release();
 }
+
+// "so it should use NATS"
+//
+// 「[Opus 5.6] mycelia runs as root on T, and reads there the keys of the person whose sessions it carries to.」
+// 「[Opus 5.6] A key is refused unless it is of whom the file is opened as.」
+version (linux) unittest
+{
+    import core.sys.posix.unistd : chown, geteuid;
+    import std.conv : octal, to;
+    import std.file : mkdirRecurse, rmdirRecurse, setAttributes, tempDir, write;
+    import std.path : buildPath;
+    import std.process : thisProcessID;
+    import std.stdio : stderr;
+    import std.string : toStringz;
+
+    if (geteuid() != 0)
+    {
+        stderr.writeln("sign_test: not root, so a key read as another is not shown here");
+        return;
+    }
+    enum OTHER = 65_534;
+    const dir = buildPath(tempDir, "dq-as-" ~ thisProcessID.to!string);
+    mkdirRecurse(dir);
+    scope (exit)
+        rmdirRecurse(dir);
+    setAttributes(dir, octal!755);
+    const theirs = buildPath(dir, "theirs"), roots = buildPath(dir, "roots");
+    foreach (at; [theirs, roots])
+    {
+        write(at, "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20");
+        setAttributes(at, octal!600);
+    }
+    assert(chown(theirs.toStringz, OTHER, OTHER) == 0);
+    Key key;
+    SacredError why;
+    scope (exit)
+        why.release();
+    assert(!readKey(theirs.toStringz, key, why) && isCode(why, keyNotOwned), "root as itself read another's key");
+    assert(readKey(roots.toStringz, key, why));
+    {
+        setfsuidOf(OTHER);
+        scope (exit)
+            setfsuidOf(0);
+        assert(readKey(theirs.toStringz, key, why), "the key of whom it acts as was refused");
+        assert(!readKey(roots.toStringz, key, why) && isCode(why, keyUnreadable), "a key was read that they cannot open");
+    }
+    assert(readKey(roots.toStringz, key, why), "root is itself again");
+}
+
+version (linux) pragma(mangle, "setfsuid") private extern (C) int setfsuidOf(uint who);

@@ -13,6 +13,7 @@ extern (C) nothrow @nogc
     void randombytes_buf(void* buf, size_t size);
     void sodium_memzero(void* pnt, size_t len);
     private int mkdirat(int fd, const(char)* path, uint mode);
+    version (linux) private int setfsuid(uint who);
 }
 
 nothrow @nogc:
@@ -137,6 +138,20 @@ bool defaultKeyPath(char[] path, ref SacredError why)
     return true;
 }
 
+/// 「[Opus 5.6] Whom this thread opens files as. On Linux root acts as another by setfsuid(2), and stays root:」
+/// 「[Opus 5.6] mycelia reads the keys of a person's sessions so. Asked for nobody, setfsuid answers who it is.」
+private uint opensAs()
+{
+    version (linux)
+        return cast(uint) setfsuid(uint.max);
+    else
+    {
+        import core.sys.posix.unistd : geteuid;
+
+        return geteuid();
+    }
+}
+
 /// 「[Opus 5.5] Reads the key at path. Never makes one.」
 bool readKey(const(char)* path, ref Key key, ref SacredError why)
 {
@@ -144,7 +159,7 @@ bool readKey(const(char)* path, ref Key key, ref SacredError why)
     import core.stdc.string : strlen;
     import core.sys.posix.fcntl : open, O_NOFOLLOW, O_NONBLOCK, O_RDONLY;
     import core.sys.posix.sys.stat : fstat, stat_t, S_IFMT, S_IFREG;
-    import core.sys.posix.unistd : close, geteuid, read;
+    import core.sys.posix.unistd : close, read;
 
     const place = path[0 .. strlen(path)];
     const fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
@@ -162,7 +177,7 @@ bool readKey(const(char)* path, ref Key key, ref SacredError why)
         return notBy(why, keyUnreadable, place, notRead, "fstat", errno);
     if ((st.st_mode & S_IFMT) != S_IFREG)
         return not(why, keyNotAFile, place, notRead, "it is not a regular file");
-    if (st.st_uid != geteuid())
+    if (st.st_uid != opensAs())
         return not(why, keyNotOwned, place, notRead, "it belongs to another user");
     if ((st.st_mode & 0x3f) != 0)
         return not(why, keyOpenToOthers, place, notRead, "it is open to other users; chmod 600 it");
