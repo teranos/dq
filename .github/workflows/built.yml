@@ -25,7 +25,7 @@
           }
         },
         {
-          "run": "if ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"dq and dqurl for x86_64 Linux as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq.\" || gh release view \"$RELEASE\" > /dev/null\nfi\ngh release upload \"$RELEASE\" \"dq-x86_64-linux-$COMMIT.tar.gz\" --clobber\nprintf '%s\\n' \"$COMMIT\" > head\ngh release upload \"$RELEASE\" head --clobber\ngh release view \"$RELEASE\" --json assets --jq '.assets | map(select(.name != \"head\")) | sort_by(.createdAt) | reverse | .[10:] | .[].name' |\n  while read -r old; do gh release delete-asset \"$RELEASE\" \"$old\" --yes; done\n"
+          "run": "if ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"dq and dqurl as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq.\" || gh release view \"$RELEASE\" > /dev/null\nfi\ngh release upload \"$RELEASE\" \"dq-x86_64-linux-$COMMIT.tar.gz\" --clobber\nprintf '%s\\n' \"$COMMIT\" > head\ngh release upload \"$RELEASE\" head --clobber\ngh release view \"$RELEASE\" --json assets --jq '.assets | map(select(.name != \"head\")) | sort_by(.createdAt) | reverse | .[20:] | .[].name' |\n  while read -r old; do gh release delete-asset \"$RELEASE\" \"$old\" --yes; done\n"
         }
       ]
     },
@@ -82,6 +82,36 @@
           }
         }
       ]
+    },
+    "tree-macos": {
+      "env": {
+        "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}",
+        "GH_TOKEN": "${{ github.token }}",
+        "RELEASE": "built-${{ github.ref_name }}"
+      },
+      "if": "github.event_name == 'push'",
+      "name": "dq, as a tree a Mac is put",
+      "needs": [
+        "starts"
+      ],
+      "runs-on": "macos-latest",
+      "steps": [
+        {
+          "uses": "actions/checkout@v6"
+        },
+        {
+          "uses": "cachix/install-nix-action@v31"
+        },
+        {
+          "name": "dq and dqurl, built and started on a Mac",
+          "run": "sh release/macos"
+        },
+        {
+          "name": "The tree, on the release a machine asks",
+          "run": "printf '%s\\n' \"$COMMIT\" > dq-aarch64-macos/commit\ntar -czf \"dq-aarch64-macos-$COMMIT.tar.gz\" -C dq-aarch64-macos .\nif ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"dq and dqurl as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq.\" || gh release view \"$RELEASE\" > /dev/null\nfi\ngh release upload \"$RELEASE\" \"dq-aarch64-macos-$COMMIT.tar.gz\" --clobber\n"
+        }
+      ],
+      "timeout-minutes": 20
     }
   },
   "name": "built",

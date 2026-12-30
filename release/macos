@@ -1,0 +1,36 @@
+#!/bin/sh
+# "but Mycelia could own this"
+# 「[Opus 5.6] dq and dqurl for an arm64 Mac: bin/, and in lib/ each library they load that a Mac does not hold」
+# 「[Opus 5.6] itself. libcurl is the Mac's own. Run on a Mac with nix, from the tree:」
+# 「[Opus 5.6]   release/macos   writes dq-aarch64-macos/bin and dq-aarch64-macos/lib」
+set -eu
+out=$(pwd)/dq-aarch64-macos
+rm -rf "$out" && mkdir -p "$out/bin" "$out/lib"
+built=$(nix build -L --no-link --print-out-paths .#dq)
+cp "$built/bin/dqurl" "$built/bin/dq" "$out/bin/"
+chmod u+w "$out"/bin/*
+
+loads() { /usr/bin/otool -L "$1" | tail -n +2 | awk '{print $1}'; }
+for f in "$out"/bin/*; do
+  for l in $(loads "$f"); do
+    case "$l" in
+      /nix/store/*/libcurl.4.dylib) /usr/bin/install_name_tool -change "$l" /usr/lib/libcurl.4.dylib "$f" ;;
+    esac
+  done
+done
+nix shell nixpkgs#macdylibbundler --command dylibbundler -of -b -cd -x "$out/bin/dq" -x "$out/bin/dqurl" -d "$out/lib" -p @loader_path/../lib/
+/usr/bin/codesign -f -s - "$out"/lib/* "$out"/bin/*
+
+# 「[Opus 5.6] What still loads from nix starts on no other Mac, and each starts and says how it is asked.」
+for f in "$out"/bin/* "$out"/lib/*; do
+  if loads "$f" | grep -F /nix/store; then echo "release/macos: $f still loads from nix" >&2; exit 1; fi
+done
+for b in dq dqurl; do
+  ended=0
+  said=$(env -i "$out/bin/$b" 2>&1) || ended=$?
+  echo "$b ended $ended: $said"
+  case "$ended $said" in
+    "2 usage:"*) ;;
+    *) echo "release/macos: $b did not start and say its usage" >&2; exit 1 ;;
+  esac
+done
