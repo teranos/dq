@@ -10,6 +10,7 @@
 # 「[Opus 5.5] A machine whose pbt says it serves dq has it put by mycelia (Ground-Institute/mycelia」
 # 「[Opus 5.5] stands.d), which asks a project for one thing: a release built-<branch> holding a tree」
 # 「[Opus 5.5] for each commit, dq-x86_64-linux-<commit>.tar.gz, and a file head naming the newest.」
+# 「[Opus 5.6] A Mac's is dq-aarch64-macos-<commit>.tar.gz: release/macos's two, the libraries they load in lib/.」
 # 「[Opus 5.5] The tree is release/linux's two static binaries in bin/, and commit. A pushed branch is」
 # 「[Opus 5.5] offered; a pull request builds and proves the tree, and offers nothing.」
 let
@@ -92,6 +93,42 @@ in
     ];
   };
 
+  # "but Mycelia could own this"
+  # 「[Opus 5.6] dq for an arm64 Mac, built when a branch is pushed. It holds up no head: a Mac that asks」
+  # 「[Opus 5.6] before its tree is there keeps what stands, and asks again.」
+  jobs.tree-macos = {
+    name = "dq, as a tree a Mac is put";
+    needs = [ "starts" ];
+    "if" = "github.event_name == 'push'";
+    runs-on = "macos-latest";
+    timeout-minutes = 20;
+    env = {
+      COMMIT = commit;
+      RELEASE = release;
+      GH_TOKEN = "\${{ github.token }}";
+    };
+    steps = [
+      { uses = "actions/checkout@v6"; }
+      { uses = "cachix/install-nix-action@v31"; }
+      {
+        name = "dq and dqurl, built and started on a Mac";
+        run = "sh release/macos";
+      }
+      {
+        name = "The tree, on the release a machine asks";
+        run = ''
+          printf '%s\n' "$COMMIT" > dq-aarch64-macos/commit
+          tar -czf "dq-aarch64-macos-$COMMIT.tar.gz" -C dq-aarch64-macos .
+          if ! gh release view "$RELEASE" > /dev/null 2>&1; then
+            gh release create "$RELEASE" --prerelease --target "$COMMIT" --title "$RELEASE" \
+              --notes "dq and dqurl as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq." || gh release view "$RELEASE" > /dev/null
+          fi
+          gh release upload "$RELEASE" "dq-aarch64-macos-$COMMIT.tar.gz" --clobber
+        '';
+      }
+    ];
+  };
+
   jobs.offered = {
     name = "on the release a machine asks, and head names it";
     needs = [ "starts" ];
@@ -112,12 +149,12 @@ in
         run = ''
           if ! gh release view "$RELEASE" > /dev/null 2>&1; then
             gh release create "$RELEASE" --prerelease --target "$COMMIT" --title "$RELEASE" \
-              --notes "dq and dqurl for x86_64 Linux as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq." || gh release view "$RELEASE" > /dev/null
+              --notes "dq and dqurl as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq." || gh release view "$RELEASE" > /dev/null
           fi
           gh release upload "$RELEASE" "dq-x86_64-linux-$COMMIT.tar.gz" --clobber
           printf '%s\n' "$COMMIT" > head
           gh release upload "$RELEASE" head --clobber
-          gh release view "$RELEASE" --json assets --jq '.assets | map(select(.name != "head")) | sort_by(.createdAt) | reverse | .[10:] | .[].name' |
+          gh release view "$RELEASE" --json assets --jq '.assets | map(select(.name != "head")) | sort_by(.createdAt) | reverse | .[20:] | .[].name' |
             while read -r old; do gh release delete-asset "$RELEASE" "$old" --yes; done
         '';
       }
