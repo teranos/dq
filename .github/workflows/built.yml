@@ -47,7 +47,7 @@
           }
         },
         {
-          "run": "mkdir opened\ntar -xzf \"dq-x86_64-linux-$COMMIT.tar.gz\" -C opened\ntest \"$(cat opened/commit)\" = \"$COMMIT\"\ntest ! -e /nix\nfor b in dq dqurl; do\n  set +e\n  said=$(opened/bin/$b 2>&1)\n  ended=$?\n  set -e\n  echo \"$b ended $ended: $said\"\n  [ \"$ended\" = 2 ] && printf '%s' \"$said\" | grep -q '^usage:' || { echo \"$b did not start and say its usage\"; exit 1; }\ndone\n"
+          "run": "mkdir opened\ntar -xzf \"dq-x86_64-linux-$COMMIT.tar.gz\" -C opened\ntest \"$(cat opened/commit)\" = \"$COMMIT\"\ntest -f opened/runs-on\ntest ! -e /nix\nfor b in dq dqurl; do\n  set +e\n  said=$(opened/bin/$b 2>&1)\n  ended=$?\n  set -e\n  echo \"$b ended $ended: $said\"\n  [ \"$ended\" = 2 ] && printf '%s' \"$said\" | grep -q '^usage:' || { echo \"$b did not start and say its usage\"; exit 1; }\ndone\n"
         }
       ]
     },
@@ -71,7 +71,7 @@
         },
         {
           "name": "The tree",
-          "run": "mkdir -p tree/bin\ncp dq-x86_64-linux/* tree/bin/\nprintf '%s\\n' \"$COMMIT\" > tree/commit\ntar -czf \"dq-x86_64-linux-$COMMIT.tar.gz\" -C tree .\nls -l \"dq-x86_64-linux-$COMMIT.tar.gz\"\n"
+          "run": "mkdir -p tree/bin\ncp dq-x86_64-linux/* tree/bin/\nprintf '%s\\n' \"$COMMIT\" > tree/commit\n: > tree/runs-on\ntar -czf \"dq-x86_64-linux-$COMMIT.tar.gz\" -C tree .\nls -l \"dq-x86_64-linux-$COMMIT.tar.gz\"\n"
         },
         {
           "uses": "actions/upload-artifact@v7",
@@ -108,7 +108,7 @@
         },
         {
           "name": "The tree, on the release a machine asks",
-          "run": "printf '%s\\n' \"$COMMIT\" > dq-aarch64-macos/commit\ntar -czf \"dq-aarch64-macos-$COMMIT.tar.gz\" -C dq-aarch64-macos .\nif ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"dq and dqurl as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq.\" || gh release view \"$RELEASE\" > /dev/null\nfi\ngh release upload \"$RELEASE\" \"dq-aarch64-macos-$COMMIT.tar.gz\" --clobber\n"
+          "run": "printf '%s\\n' \"$COMMIT\" > dq-aarch64-macos/commit\n: > dq-aarch64-macos/runs-on\ntar -czf \"dq-aarch64-macos-$COMMIT.tar.gz\" -C dq-aarch64-macos .\nif ! gh release view \"$RELEASE\" > /dev/null 2>&1; then\n  gh release create \"$RELEASE\" --prerelease --target \"$COMMIT\" --title \"$RELEASE\" \\\n    --notes \"dq and dqurl as a tree for each commit, and head naming the newest: what mycelia puts on a machine that serves dq.\" || gh release view \"$RELEASE\" > /dev/null\nfi\ngh release upload \"$RELEASE\" \"dq-aarch64-macos-$COMMIT.tar.gz\" --clobber\n"
         }
       ],
       "timeout-minutes": 20
