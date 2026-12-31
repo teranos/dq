@@ -47,6 +47,7 @@ in
           mkdir -p tree/bin
           cp dq-x86_64-linux/* tree/bin/
           printf '%s\n' "$COMMIT" > tree/commit
+          : > tree/runs-on
           tar -czf "dq-x86_64-linux-$COMMIT.tar.gz" -C tree .
           ls -l "dq-x86_64-linux-$COMMIT.tar.gz"
         '';
@@ -79,6 +80,7 @@ in
           mkdir opened
           tar -xzf "dq-x86_64-linux-$COMMIT.tar.gz" -C opened
           test "$(cat opened/commit)" = "$COMMIT"
+          test -f opened/runs-on
           test ! -e /nix
           for b in dq dqurl; do
             set +e
@@ -118,6 +120,7 @@ in
         name = "The tree, on the release a machine asks";
         run = ''
           printf '%s\n' "$COMMIT" > dq-aarch64-macos/commit
+          : > dq-aarch64-macos/runs-on
           tar -czf "dq-aarch64-macos-$COMMIT.tar.gz" -C dq-aarch64-macos .
           if ! gh release view "$RELEASE" > /dev/null 2>&1; then
             gh release create "$RELEASE" --prerelease --target "$COMMIT" --title "$RELEASE" \
