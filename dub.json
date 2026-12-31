@@ -83,7 +83,7 @@
     "dependencies": {
         "sacred-error": {
             "repository": "git+https://github.com/teranos/sacred-error.git",
-            "version": "9f80d5ce1a87efdf842b3dd80a6283da34f344d7"
+            "version": "31c70931befdb6bb888b269b04fbd3f22979c254"
         }
     }
 }
